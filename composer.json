@@ -1,0 +1,62 @@
+{
+  "name": "monkeyscloud/monkeyslegion-mcp",
+  "description": "Production-grade MCP (Model Context Protocol) server and client for PHP 8.4 with attribute-based tool registration, stdio + Streamable HTTP transports, and JSON-RPC 2.0 engine.",
+  "type": "library",
+  "license": "MIT",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "json-rpc",
+    "ai",
+    "tools",
+    "server",
+    "client",
+    "php84",
+    "monkeyslegion"
+  ],
+  "authors": [
+    {
+      "name": "MonkeysCloud",
+      "email": "jorge@monkeys.cloud"
+    }
+  ],
+  "minimum-stability": "dev",
+  "prefer-stable": true,
+  "require": {
+    "php": "^8.4",
+    "psr/http-message": "^2.0",
+    "psr/http-server-handler": "^1.0",
+    "psr/http-server-middleware": "^1.0",
+    "psr/log": "^3.0"
+  },
+  "require-dev": {
+    "phpunit/phpunit": "^11.0"
+  },
+  "suggest": {
+    "ext-curl": "Required for the MCP HTTP client transport",
+    "monkeyscloud/monkeyslegion-router": "For PSR-15 McpMiddleware integration",
+    "monkeyscloud/monkeyslegion-mlc": "For MLC configuration file support"
+  },
+  "autoload": {
+    "psr-4": {
+      "MonkeysLegion\\Mcp\\": "src/"
+    }
+  },
+  "autoload-dev": {
+    "psr-4": {
+      "MonkeysLegion\\Mcp\\Tests\\": "tests/"
+    }
+  },
+  "scripts": {
+    "test": "phpunit"
+  },
+  "extra": {
+    "branch-alias": {
+      "dev-main": "1.0.x-dev"
+    }
+  },
+  "config": {
+    "sort-packages": true,
+    "optimize-autoloader": true
+  }
+}
