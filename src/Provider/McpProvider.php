@@ -3,9 +3,11 @@ declare(strict_types=1);
 
 namespace MonkeysLegion\Mcp\Provider;
 
+use InvalidArgumentException;
 use MonkeysLegion\Mcp\Discovery\AttributeScanner;
 use MonkeysLegion\Mcp\Middleware\McpMiddleware;
 use MonkeysLegion\Mcp\Protocol\ServerInfo;
+use MonkeysLegion\Mcp\Security\HttpAccessPolicy;
 use MonkeysLegion\Mcp\Server\McpServer;
 use MonkeysLegion\Mcp\Transport\StdioTransport;
 use MonkeysLegion\Mcp\Transport\StreamableHttpTransport;
@@ -38,13 +40,14 @@ final class McpProvider
     private ?McpServer $server = null;
     private ?TransportInterface $transport = null;
     private ?McpMiddleware $middleware = null;
+    private ?HttpAccessPolicy $httpAccessPolicy = null;
 
     /**
      * @param array<string, mixed> $config  MLC config (the 'mcp' section)
      * @param LoggerInterface      $logger  PSR-3 logger (optional)
      */
     public function __construct(
-        private readonly array $config = [],
+        #[\SensitiveParameter] private readonly array $config = [],
         private readonly LoggerInterface $logger = new NullLogger(),
     ) {}
 
@@ -85,7 +88,7 @@ final class McpProvider
         $driver = (string) ($this->config['transport'] ?? 'stdio');
 
         $this->transport = match ($driver) {
-            'streamable-http', 'http' => new StreamableHttpTransport($this->logger),
+            'streamable-http', 'http' => new StreamableHttpTransport($this->logger, $this->httpAccessPolicy()),
             default                   => new StdioTransport(logger: $this->logger),
         };
 
@@ -106,6 +109,7 @@ final class McpProvider
         $this->middleware = new McpMiddleware(
             server: $this->server(),
             endpoint: $endpoint,
+            accessPolicy: $this->httpAccessPolicy(),
         );
 
         return $this->middleware;
@@ -122,6 +126,26 @@ final class McpProvider
     }
 
     // ── Internal ─────────────────────────────────────────────
+
+    private function httpAccessPolicy(): HttpAccessPolicy
+    {
+        if ($this->httpAccessPolicy !== null) {
+            return $this->httpAccessPolicy;
+        }
+
+        $http = $this->config['http'] ?? [];
+        if (!is_array($http)) {
+            throw new InvalidArgumentException('MCP HTTP configuration must be a map.');
+        }
+
+        $token = $http['bearer_token'] ?? null;
+        $origins = $http['allowed_origins'] ?? [];
+        if (($token !== null && !is_string($token)) || !is_array($origins)) {
+            throw new InvalidArgumentException('Invalid MCP HTTP access configuration.');
+        }
+
+        return $this->httpAccessPolicy = new HttpAccessPolicy($token, $origins);
+    }
 
     /**
      * Run attribute discovery on configured directories.

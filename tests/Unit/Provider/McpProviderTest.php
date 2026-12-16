@@ -3,9 +3,12 @@ declare(strict_types=1);
 
 namespace MonkeysLegion\Mcp\Tests\Unit\Provider;
 
+use MonkeysLegion\Mcp\Exceptions\HttpAccessDeniedException;
 use MonkeysLegion\Mcp\Middleware\McpMiddleware;
 use MonkeysLegion\Mcp\Provider\McpProvider;
 use MonkeysLegion\Mcp\Server\McpServer;
+use MonkeysLegion\Mcp\Tests\Unit\Middleware\Fixtures\FakeHandler;
+use MonkeysLegion\Mcp\Tests\Unit\Middleware\Fixtures\FakeServerRequest;
 use MonkeysLegion\Mcp\Transport\StdioTransport;
 use MonkeysLegion\Mcp\Transport\StreamableHttpTransport;
 
@@ -78,6 +81,30 @@ final class McpProviderTest extends TestCase
         $middleware = $provider->middleware();
 
         $this->assertInstanceOf(McpMiddleware::class, $middleware);
+    }
+
+    public function testProviderAppliesTheSameHttpSettingsToBothEntryPoints(): void
+    {
+        $provider = new McpProvider([
+            'transport' => 'streamable-http',
+            'http' => ['bearer_token' => 'test-token', 'allowed_origins' => ['https://app.example']],
+        ]);
+        $body = '{"jsonrpc":"2.0","id":1,"method":"ping"}';
+        $headers = ['Authorization' => 'Bearer test-token', 'Origin' => 'https://app.example'];
+        $middleware = $provider->middleware();
+        $transport = $provider->transport();
+        $this->assertInstanceOf(StreamableHttpTransport::class, $transport);
+
+        $response = $middleware->process(new FakeServerRequest('POST', '/mcp', $body, $headers), new FakeHandler());
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame((string) $response->getBody(), $transport->handlePost($provider->server(), $body, $headers));
+
+        $headers['Origin'] = 'https://other.example';
+        $response = $middleware->process(new FakeServerRequest('POST', '/mcp', $body, $headers), new FakeHandler());
+        $this->assertSame(403, $response->getStatusCode());
+        $this->expectException(HttpAccessDeniedException::class);
+        $this->expectExceptionCode(403);
+        $transport->handlePost($provider->server(), $body, $headers);
     }
 
     public function testMiddlewareIsSingleton(): void

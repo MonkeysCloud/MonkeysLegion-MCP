@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace MonkeysLegion\Mcp\Middleware;
 
+use MonkeysLegion\Mcp\Security\HttpAccessPolicy;
 use MonkeysLegion\Mcp\Server\McpServer;
 use MonkeysLegion\Mcp\Support\JsonResponse;
 
@@ -36,6 +37,7 @@ final class McpMiddleware implements MiddlewareInterface
     public function __construct(
         private readonly McpServer $server,
         private readonly string $endpoint = '/mcp',
+        private readonly HttpAccessPolicy $accessPolicy = new HttpAccessPolicy(),
     ) {}
 
     public function process(
@@ -47,6 +49,11 @@ final class McpMiddleware implements MiddlewareInterface
         // Only intercept requests to our endpoint
         if ($path !== $this->endpoint) {
             return $handler->handle($request);
+        }
+
+        $rejection = $this->accessPolicy->rejection($request->getHeaders());
+        if ($rejection !== null) {
+            return $rejection;
         }
 
         $method = strtoupper($request->getMethod());

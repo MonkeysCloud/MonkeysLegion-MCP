@@ -5,16 +5,19 @@ namespace MonkeysLegion\Mcp\Tests\Unit\Middleware;
 
 use MonkeysLegion\Mcp\Middleware\McpMiddleware;
 use MonkeysLegion\Mcp\Protocol\ServerInfo;
+use MonkeysLegion\Mcp\Security\HttpAccessPolicy;
 use MonkeysLegion\Mcp\Server\McpServer;
 use MonkeysLegion\Mcp\Tests\Unit\Middleware\Fixtures\FakeHandler;
 use MonkeysLegion\Mcp\Tests\Unit\Middleware\Fixtures\FakeServerRequest;
 
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(McpMiddleware::class)]
 final class McpMiddlewareTest extends TestCase
 {
+    private const TOKEN = 'test-mcp-token';
     private McpServer $server;
     private McpMiddleware $middleware;
 
@@ -22,14 +25,14 @@ final class McpMiddlewareTest extends TestCase
     {
         $this->server = new McpServer(new ServerInfo('Test', '1.0.0'));
         $this->server->addTool('echo', 'Echo', ['type' => 'object', 'properties' => ['msg' => ['type' => 'string']], 'required' => ['msg']], fn($a) => $a['msg']);
-        $this->middleware = new McpMiddleware($this->server, '/mcp');
+        $this->middleware = new McpMiddleware($this->server, accessPolicy: new HttpAccessPolicy(self::TOKEN));
     }
 
     // ── Routing ──────────────────────────────────────────────
 
     public function testPassesThroughNonMcpPaths(): void
     {
-        $request = new FakeServerRequest('GET', '/api/users');
+        $request = new FakeServerRequest('GET', '/api/users', headers: ['Origin' => 'https://app.example']);
         $handler = new FakeHandler();
 
         $response = $this->middleware->process($request, $handler);
@@ -38,9 +41,52 @@ final class McpMiddlewareTest extends TestCase
         $this->assertSame(200, $response->getStatusCode());
     }
 
+    #[DataProvider('endpointMethods')]
+    public function testDefaultPolicyDeniesEveryEndpointMethod(string $method): void
+    {
+        $handler = new FakeHandler();
+        $response = (new McpMiddleware($this->server))->process($this->authenticatedRequest($method, '/mcp'), $handler);
+
+        $this->assertFalse($handler->wasCalled);
+        $this->assertSame(401, $response->getStatusCode());
+        $this->assertSame('Bearer', $response->getHeaderLine('WWW-Authenticate'));
+        $this->assertFalse($response->hasHeader('MCP-Session-Id'));
+    }
+
+    public static function endpointMethods(): iterable
+    {
+        yield ['POST'];
+        yield ['GET'];
+        yield ['DELETE'];
+    }
+
+    public function testConfiguredPolicyRequiresAuthenticationBeforeReadingBody(): void
+    {
+        $request = $this->createMock(\Psr\Http\Message\ServerRequestInterface::class);
+        $request->method('getUri')->willReturn((new FakeServerRequest('POST', '/mcp'))->getUri());
+        $request->method('getHeaders')->willReturn(['MCP-Session-Id' => ['test-session']]);
+        $request->expects($this->never())->method('getBody');
+
+        $response = $this->middleware->process($request, new FakeHandler());
+
+        $this->assertSame(401, $response->getStatusCode());
+    }
+
+    public function testDefaultOriginAllowlistDisallowsRequestsWithAnOrigin(): void
+    {
+        $request = $this->authenticatedRequest('GET', '/mcp', headers: ['Origin' => 'https://app.example']);
+
+        $this->assertSame(403, $this->middleware->process($request, new FakeHandler())->getStatusCode());
+    }
+
+    private function authenticatedRequest(string $method, string $path, string $body = '', array $headers = []): FakeServerRequest
+    {
+        return new FakeServerRequest($method, $path, $body, $headers + ['Authorization' => 'Bearer ' . self::TOKEN]);
+    }
+
     public function testInterceptsMcpEndpoint(): void
     {
-        $request = new FakeServerRequest('POST', '/mcp', json_encode([
+        $request = $this->authenticatedRequest('POST', '/mcp', json_encode([
             'jsonrpc' => '2.0', 'id' => 1, 'method' => 'ping',
         ]));
         $handler = new FakeHandler();
@@ -55,7 +101,7 @@ final class McpMiddlewareTest extends TestCase
 
     public function testPostPing(): void
     {
-        $request = new FakeServerRequest('POST', '/mcp', json_encode([
+        $request = $this->authenticatedRequest('POST', '/mcp', json_encode([
             'jsonrpc' => '2.0', 'id' => 1, 'method' => 'ping',
         ]));
 
@@ -68,7 +114,7 @@ final class McpMiddlewareTest extends TestCase
 
     public function testPostToolsCall(): void
     {
-        $request = new FakeServerRequest('POST', '/mcp', json_encode([
+        $request = $this->authenticatedRequest('POST', '/mcp', json_encode([
             'jsonrpc' => '2.0', 'id' => 2, 'method' => 'tools/call',
             'params' => ['name' => 'echo', 'arguments' => ['msg' => 'hello']],
         ]));
@@ -81,7 +127,7 @@ final class McpMiddlewareTest extends TestCase
 
     public function testPostEmptyBody(): void
     {
-        $request  = new FakeServerRequest('POST', '/mcp', '');
+        $request  = $this->authenticatedRequest('POST', '/mcp', '');
         $response = $this->middleware->process($request, new FakeHandler());
 
         $this->assertSame(400, $response->getStatusCode());
@@ -89,7 +135,7 @@ final class McpMiddlewareTest extends TestCase
 
     public function testPostMalformedJson(): void
     {
-        $request  = new FakeServerRequest('POST', '/mcp', '{invalid}');
+        $request  = $this->authenticatedRequest('POST', '/mcp', '{invalid}');
         $response = $this->middleware->process($request, new FakeHandler());
         $body     = json_decode((string) $response->getBody(), true);
 
@@ -98,7 +144,7 @@ final class McpMiddlewareTest extends TestCase
 
     public function testPostForwardsMcpHeaders(): void
     {
-        $request = new FakeServerRequest('POST', '/mcp', json_encode([
+        $request = $this->authenticatedRequest('POST', '/mcp', json_encode([
             'jsonrpc' => '2.0', 'id' => 1, 'method' => 'initialize',
             'params' => [
                 'protocolVersion' => '2024-11-05',
@@ -114,7 +160,7 @@ final class McpMiddlewareTest extends TestCase
 
     public function testPostResponseContainsSessionHeader(): void
     {
-        $request = new FakeServerRequest('POST', '/mcp', json_encode([
+        $request = $this->authenticatedRequest('POST', '/mcp', json_encode([
             'jsonrpc' => '2.0', 'id' => 1, 'method' => 'initialize',
             'params' => [
                 'protocolVersion' => '2025-03-26',
@@ -133,7 +179,7 @@ final class McpMiddlewareTest extends TestCase
 
     public function testGetReturnsSseEvent(): void
     {
-        $request  = new FakeServerRequest('GET', '/mcp');
+        $request  = $this->authenticatedRequest('GET', '/mcp');
         $response = $this->middleware->process($request, new FakeHandler());
         $body     = (string) $response->getBody();
 
@@ -146,7 +192,7 @@ final class McpMiddlewareTest extends TestCase
 
     public function testDeleteReturns204(): void
     {
-        $request  = new FakeServerRequest('DELETE', '/mcp');
+        $request  = $this->authenticatedRequest('DELETE', '/mcp');
         $response = $this->middleware->process($request, new FakeHandler());
 
         $this->assertSame(204, $response->getStatusCode());
@@ -156,7 +202,7 @@ final class McpMiddlewareTest extends TestCase
 
     public function testPutReturns405(): void
     {
-        $request  = new FakeServerRequest('PUT', '/mcp');
+        $request  = $this->authenticatedRequest('PUT', '/mcp');
         $response = $this->middleware->process($request, new FakeHandler());
 
         $this->assertSame(405, $response->getStatusCode());
@@ -164,7 +210,7 @@ final class McpMiddlewareTest extends TestCase
 
     public function testPatchReturns405(): void
     {
-        $request  = new FakeServerRequest('PATCH', '/mcp');
+        $request  = $this->authenticatedRequest('PATCH', '/mcp');
         $response = $this->middleware->process($request, new FakeHandler());
 
         $this->assertSame(405, $response->getStatusCode());
@@ -174,7 +220,7 @@ final class McpMiddlewareTest extends TestCase
 
     public function testCustomEndpoint(): void
     {
-        $mw = new McpMiddleware($this->server, '/api/mcp');
+        $mw = new McpMiddleware($this->server, '/api/mcp', new HttpAccessPolicy(self::TOKEN));
 
         // Should pass through /mcp
         $handler = new FakeHandler();
@@ -184,7 +230,7 @@ final class McpMiddlewareTest extends TestCase
         // Should intercept /api/mcp
         $handler2 = new FakeHandler();
         $response = $mw->process(
-            new FakeServerRequest('POST', '/api/mcp', json_encode([
+            $this->authenticatedRequest('POST', '/api/mcp', json_encode([
                 'jsonrpc' => '2.0', 'id' => 1, 'method' => 'ping',
             ])),
             $handler2,
