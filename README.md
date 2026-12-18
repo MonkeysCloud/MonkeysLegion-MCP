@@ -36,6 +36,23 @@ composer require monkeyscloud/monkeyslegion-mcp
 - `psr/http-server-middleware ^1.0`
 - `ext-curl` (for HTTP client transport, optional)
 
+## Experimental official-SDK stdio server
+
+The optional `SdkStdioAdapter` uses `mcp/sdk` for protocol negotiation and stdio framing while reusing a MonkeysLegion `McpServer` registry. Install the SDK in the application with `composer require 'mcp/sdk:~0.10.0'`, then run the adapter from a dedicated local CLI script:
+
+```php
+use MonkeysLegion\Mcp\Discovery\AttributeScanner;
+use MonkeysLegion\Mcp\Server\McpServer;
+use MonkeysLegion\Mcp\Transport\SdkStdioAdapter;
+
+$registry = new McpServer();
+// Use a dedicated registry; populate it only with capabilities approved for this local client.
+AttributeScanner::scan($registry, [$trustedToolSet]);
+(new SdkStdioAdapter())->run($registry);
+```
+
+The CLI script must load Composer and construct `$trustedToolSet` before running the adapter. All registered tools, resources, templates and prompts are available to that stdio client. Use only trusted local clients and reserve stdout for MCP frames. The adapter does not transfer custom JSON-RPC handlers, legacy middleware, or the provider's transport settings. Prompt descriptions are advertised in `prompts/list`; the SDK's `prompts/get` handler returns the resolved messages. Existing clients, HTTP endpoints, and transport defaults are unchanged. The adapter's stdio round trips are tested for `2026-07-28`, `2025-11-25`, and `2025-06-18`; this is not independent conformance certification.
+
 ## Quick Start
 
 ### 1. Create an MCP Server
