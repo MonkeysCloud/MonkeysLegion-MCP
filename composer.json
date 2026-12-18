@@ -30,10 +30,12 @@
     "psr/log": "^3.0"
   },
   "require-dev": {
+    "mcp/sdk": "~0.10.0",
     "phpunit/phpunit": "^11.0"
   },
   "suggest": {
     "ext-curl": "Required for the MCP HTTP client transport",
+    "mcp/sdk": "Install ~0.10.0 to use the experimental SDK stdio server adapter",
     "monkeyscloud/monkeyslegion-router": "For PSR-15 McpMiddleware integration",
     "monkeyscloud/monkeyslegion-mlc": "For MLC configuration file support"
   },
