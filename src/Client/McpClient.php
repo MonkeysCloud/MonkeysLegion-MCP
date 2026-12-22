@@ -78,20 +78,26 @@ final class McpClient
     // ── Tools ────────────────────────────────────────────────
 
     /**
-     * List available tools from the server.
+     * List available tools from the server without resolving schema references.
+     * With $preserveSchemaObjects, nested JSON objects are retained as stdClass
+     * so schema documents can be encoded again without changing {} to [].
      *
      * @return list<array<string, mixed>>
      */
-    public function listTools(): array
+    public function listTools(bool $preserveSchemaObjects = false): array
     {
-        $result = $this->send('tools/list');
+        $result = $this->send('tools/list', preserveObjects: $preserveSchemaObjects);
+        $tools = $result['tools'] ?? [];
+        if ($preserveSchemaObjects) {
+            $tools = array_map(static fn (object $tool): array => (array) $tool, $tools);
+        }
         $this->tools = [];
 
-        foreach ($result['tools'] ?? [] as $tool) {
+        foreach ($tools as $tool) {
             $this->tools[$tool['name']] = $tool;
         }
 
-        return $result['tools'] ?? [];
+        return $tools;
     }
 
     /**
@@ -178,7 +184,7 @@ final class McpClient
      * @param array<string, mixed> $params
      * @return array<string, mixed>
      */
-    private function send(string $method, array $params = []): array
+    private function send(string $method, array $params = [], bool $preserveObjects = false): array
     {
         if ($this->protocolVersion === self::STATELESS_VERSION) {
             $params['_meta'] = [
@@ -194,7 +200,7 @@ final class McpClient
             'params'  => $params !== [] ? (object) $params : new \stdClass(),
         ];
 
-        return $this->doRequest($payload);
+        return $this->doRequest($payload, $preserveObjects);
     }
 
     /**
@@ -221,7 +227,7 @@ final class McpClient
      * @param array<string, mixed> $payload
      * @return array<string, mixed>
      */
-    private function doRequest(array $payload): array
+    private function doRequest(array $payload, bool $preserveObjects = false): array
     {
         if (!extension_loaded('curl')) {
             throw new TransportException('ext-curl is required for the MCP HTTP client');
@@ -286,23 +292,28 @@ final class McpClient
             return [];
         }
         $response = str_starts_with(strtolower($contentType), 'text/event-stream')
-            ? $this->readSseResponse($body, $payload['id'])
-            : json_decode($body, true, 512, JSON_THROW_ON_ERROR);
+            ? $this->readSseResponse($body, $payload['id'], $preserveObjects)
+            : json_decode($body, !$preserveObjects, 512, JSON_THROW_ON_ERROR);
+        if ($response instanceof \stdClass) {
+            $response = (array) $response;
+        }
         if (!is_array($response) || ($response['id'] ?? null) !== $payload['id']) {
             throw new TransportException('MCP response did not match the request ID');
         }
 
         if (isset($response['error'])) {
-            $errMsg   = $response['error']['message'] ?? 'Unknown MCP error';
-            $errCode  = $response['error']['code'] ?? -32603;
+            $error = (array) $response['error'];
+            $errMsg = $error['message'] ?? 'Unknown MCP error';
+            $errCode = $error['code'] ?? -32603;
             throw new TransportException("MCP error [{$errCode}]: {$errMsg}");
         }
 
-        return $response['result'] ?? [];
+        $result = $response['result'] ?? [];
+        return $result instanceof \stdClass ? (array) $result : $result;
     }
 
     /** Read the terminal JSON-RPC reply from a completed POST stream. */
-    private function readSseResponse(string $body, string $id): array
+    private function readSseResponse(string $body, string $id, bool $preserveObjects): array
     {
         foreach (explode("\n\n", str_replace(["\r\n", "\r"], "\n", $body)) as $event) {
             $data = [];
@@ -313,7 +324,10 @@ final class McpClient
                 }
             }
             if ($data !== []) {
-                $message = json_decode(implode("\n", $data), true);
+                $message = json_decode(implode("\n", $data), !$preserveObjects);
+                if ($message instanceof \stdClass) {
+                    $message = (array) $message;
+                }
                 if (is_array($message) && ($message['id'] ?? null) === $id
                     && (isset($message['result']) || isset($message['error']))) {
                     return $message;

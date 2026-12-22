@@ -70,6 +70,9 @@ for revision in 2025-06-18 2025-11-25 2026-07-28; do
         tools-call-embedded-resource tools-call-mixed-content resources-list resources-read-text resources-read-binary
         resources-templates-read prompts-list prompts-get-simple prompts-get-with-args
         prompts-get-embedded-resource prompts-get-with-image)
+    if [[ $revision != 2025-06-18 ]]; then
+        scenarios+=(json-schema-2020-12)
+    fi
     if [[ $revision == 2026-07-28 ]]; then
         scenarios+=(sep-2164-resource-not-found)
     else
