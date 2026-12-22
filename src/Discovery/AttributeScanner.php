@@ -130,12 +130,19 @@ final class AttributeScanner
             return $callable(...$ordered);
         };
 
+        $scopes = [];
+        foreach (array_merge($classTool?->scopes ?? [], $attr?->scopes ?? []) as $scope) {
+            if (!in_array($scope, $scopes, true)) {
+                $scopes[] = $scope;
+            }
+        }
+
         $server->addToolDefinition(new ToolDefinition(
             name: $toolName,
             description: $toolDesc,
             inputSchema: $schema,
             handler: $wrappedHandler,
-            scopes: array_values(array_unique(array_merge($classTool?->scopes ?? [], $attr?->scopes ?? []), SORT_REGULAR)),
+            scopes: $scopes,
         ));
     }
 

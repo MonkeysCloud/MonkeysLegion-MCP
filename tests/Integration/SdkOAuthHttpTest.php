@@ -80,6 +80,30 @@ final class SdkOAuthHttpTest extends TestCase
         self::assertSame('fixed label', $this->body($allowed)['result']['content'][0]['text']);
     }
 
+    public function testNumericLookingScopesAreIndependentlyRequired(): void
+    {
+        $registry = new McpServer(new ServerInfo('scope-fixture', '1.0.0'));
+        AttributeScanner::scan($registry, [new #[McpTool(scopes: ['01'])] class {
+            #[McpTool(scopes: ['1'])]
+            public function fixture(): string
+            {
+                return 'fixed label';
+            }
+        }]);
+        $middleware = $this->middleware(registry: $registry);
+        $call = ['name' => 'fixture'];
+        foreach (['01', '1'] as $scope) {
+            $token = $this->token(scope: $scope);
+            self::assertSame([], $this->body($this->rpc($middleware, 'tools/list', $token))['result']['tools']);
+            $denied = $this->rpc($middleware, 'tools/call', $token, $call);
+            self::assertSame(403, $denied->getStatusCode());
+            self::assertStringContainsString('scope="01 1"', $denied->getHeaderLine('WWW-Authenticate'));
+        }
+        $allowed = $this->rpc($middleware, 'tools/call', $this->token(scope: '01 1'), $call);
+        self::assertSame(200, $allowed->getStatusCode());
+        self::assertSame('fixed label', $this->body($allowed)['result']['content'][0]['text']);
+    }
+
     public function testLegacyTransportCannotExposeScopedTool(): void
     {
         $server = new McpServer(new ServerInfo('legacy-fixture', '1.0.0'));
@@ -127,7 +151,18 @@ final class SdkOAuthHttpTest extends TestCase
             'client_id' => 'fixture', 'exp' => time() + 120, 'scope' => $scope], $this->key, 'HS512', 'fixture');
     }
 
-    private function middleware(?LoggerInterface $audit = null, bool $persistent = false): SdkHttpMiddleware
+    private function middleware(?LoggerInterface $audit = null, bool $persistent = false, ?McpServer $registry = null): SdkHttpMiddleware
+    {
+        $registry ??= $this->defaultRegistry();
+        $factory = new Psr17Factory();
+        $metadata = new ProtectedResourceMetadata(self::RESOURCE, [self::ISSUER], ['fixture:read']);
+        $validator = new JwtTokenValidator(self::ISSUER, self::RESOURCE, ['fixture' => new Key($this->key, 'HS512')], ['HS512']);
+        return new SdkHttpMiddleware($registry, $factory, $factory, oauth: new SdkOAuthResource($metadata, $validator),
+            sessions: $persistent ? new SdkHttpSessions(new FileSessionStore($this->directory), new FileSessionLock($this->directory)) : null,
+            audit: $audit);
+    }
+
+    private function defaultRegistry(): McpServer
     {
         $registry = new McpServer(new ServerInfo('oauth-fixture', '1.0.0'));
         AttributeScanner::scan($registry, [new class {
@@ -138,12 +173,7 @@ final class SdkOAuthHttpTest extends TestCase
             $report(1, 2, 'working');
             return 'finished fixture';
         }, scopes: ['fixture:read'], reportsProgress: true);
-        $factory = new Psr17Factory();
-        $metadata = new ProtectedResourceMetadata(self::RESOURCE, [self::ISSUER], ['fixture:read']);
-        $validator = new JwtTokenValidator(self::ISSUER, self::RESOURCE, ['fixture' => new Key($this->key, 'HS512')], ['HS512']);
-        return new SdkHttpMiddleware($registry, $factory, $factory, oauth: new SdkOAuthResource($metadata, $validator),
-            sessions: $persistent ? new SdkHttpSessions(new FileSessionStore($this->directory), new FileSessionLock($this->directory)) : null,
-            audit: $audit);
+        return $registry;
     }
 
     private function rpc(SdkHttpMiddleware $middleware, string $method, ?string $token = null, array $params = [],
