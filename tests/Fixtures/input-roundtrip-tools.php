@@ -95,6 +95,28 @@ return static function (McpServer $registry): void {
                 ? $answer->content['context'] : 'No context provided';
             return [['role' => 'user', 'content' => ['type' => 'text', 'text' => $text]]];
         }));
+    $registry->addGatewayTool('test_streaming_elicitation', 'Report progress and return an elicitation request', $schema,
+        static function (array $arguments, ClientGateway $client, RequestContext $context) use ($elicit): ToolResult|InputRequiredResult {
+            if (!$context->getProtocolVersion()->isModern()) {
+                return ToolResult::error('Modern protocol required.');
+            }
+            $client->progress(1, 2);
+            return new InputRequiredResult(['user_name' => $elicit]);
+        });
+    $registry->addGatewayTool('test_logging_tool', 'Exercise request-scoped logging', $schema,
+        static function (array $arguments, ClientGateway $client): string {
+            $client->log(\Mcp\Schema\Enum\LoggingLevel::Info, 'Fixture log');
+            return 'Fixture complete';
+        });
+    $registry->addGatewayTool('test_missing_capability', 'Require a sampling declaration', $schema,
+        static fn (array $arguments, ClientGateway $client, RequestContext $context): ToolResult|InputRequiredResult =>
+            $context->getProtocolVersion()->isModern()
+                ? new InputRequiredResult(['sample' => $sample]) : ToolResult::error('Modern protocol required.'));
+    $registry->addTool('test_mirrored_argument', 'Echo a fixture argument mirrored in a request header', [
+        'type' => 'object',
+        'properties' => ['message' => ['type' => 'string', 'x-mcp-header' => 'Message']],
+        'required' => ['message'], 'additionalProperties' => false,
+    ], static fn (array $arguments): string => $arguments['message']);
     foreach ($handlers as $name => $handler) {
         $registry->addGatewayTool('test_input_required_result_' . $name, 'Fixed input continuation fixture', $schema,
             static fn (array $arguments, ClientGateway $client, RequestContext $context): string|ToolResult|InputRequiredResult =>

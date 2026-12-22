@@ -103,6 +103,7 @@ $registry->addPrompt(new PromptDefinition('test_prompt_with_embedded_resource', 
 ]));
 $gateway = getenv('ML_MCP_FIXTURE_GATEWAY') === '1';
 (require __DIR__ . '/input-roundtrip-tools.php')($registry);
+(require __DIR__ . '/handshake-tools.php')($registry);
 if ($gateway) {
     (require __DIR__ . '/gateway-tools.php')($registry);
 }
@@ -135,8 +136,18 @@ foreach ($response->getHeaders() as $name => $values) {
 }
 http_response_code($status);
 $body = $response->getBody();
+$streaming = str_starts_with($response->getHeaderLine('Content-Type'), 'text/event-stream');
+if ($streaming) {
+    while (ob_get_level() > 0) {
+        ob_end_flush();
+    }
+    flush();
+}
 while (!$body->eof()) {
     echo $body->read(8192);
+    if ($streaming) {
+        flush();
+    }
     if (connection_aborted()) {
         break;
     }
