@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace MonkeysLegion\Mcp\Tool;
 
+use Mcp\Server\ClientGateway;
+
 /**
  * Definition of an MCP tool — an executable action exposed to AI clients.
  */
@@ -21,7 +23,11 @@ final class ToolDefinition
         private readonly mixed $handler,
         public readonly array $scopes = [],
         public readonly bool $reportsProgress = false,
+        public readonly bool $usesClientGateway = false,
     ) {
+        if ($reportsProgress && $usesClientGateway) {
+            throw new \InvalidArgumentException('A gateway tool reports progress through the gateway.');
+        }
         if (!array_is_list($scopes)) {
             throw new \InvalidArgumentException('Tool scopes must be a list.');
         }
@@ -39,23 +45,34 @@ final class ToolDefinition
      */
     public function execute(array $arguments, ?callable $progress = null): ToolResult
     {
+        if ($this->usesClientGateway) {
+            return ToolResult::error('This tool requires an SDK client gateway.');
+        }
         try {
             $result = $this->reportsProgress
                 ? ($this->handler)($arguments, $progress ?? static function (): void {})
                 : ($this->handler)($arguments);
 
-            if ($result instanceof ToolResult) {
-                return $result;
-            }
-
-            if (is_string($result)) {
-                return ToolResult::text($result);
-            }
-
-            return ToolResult::json($result);
+            return self::normalize($result);
         } catch (\Throwable $e) {
             return ToolResult::error($e->getMessage());
         }
+    }
+
+    /** @internal Invoked only by SDK adapters after validation and scope checks. */
+    public function executeWithGateway(array $arguments, ClientGateway $gateway): ToolResult
+    {
+        // The SDK handles protocol exceptions and fiber unwinding on this path.
+        return self::normalize(($this->handler)($arguments, $gateway));
+    }
+
+    private static function normalize(mixed $result): ToolResult
+    {
+        return match (true) {
+            $result instanceof ToolResult => $result,
+            is_string($result) => ToolResult::text($result),
+            default => ToolResult::json($result),
+        };
     }
 
     /**

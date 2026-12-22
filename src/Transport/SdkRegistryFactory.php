@@ -18,6 +18,7 @@ use Mcp\Server\Handler\ResourceHandlerInterface;
 use Mcp\Server\Handler\ResourceTemplateHandlerInterface;
 use Mcp\Server\Handler\ToolHandlerInterface;
 use Mcp\Server\Server;
+use Mcp\Server\Stateless\OriginatingRequestBinder;
 use MonkeysLegion\Mcp\Prompt\PromptDefinition;
 use MonkeysLegion\Mcp\Resource\ResourceDefinition;
 use MonkeysLegion\Mcp\Server\McpServer;
@@ -32,6 +33,8 @@ final class SdkRegistryFactory
         ?AccessToken $token = null,
         ?SdkHttpSessions $sessions = null,
         ?LoggerInterface $audit = null,
+        bool $allowGatewayTools = false,
+        #[\SensitiveParameter] ?string $requestStateKey = null,
     ): Server
     {
         if (!class_exists(Server::class) || !method_exists(\Mcp\Server\Builder::class, 'add')) {
@@ -43,8 +46,12 @@ final class SdkRegistryFactory
         if ($sessions !== null) {
             $builder->setSession($sessions->store)->setSessionLock($sessions->lock);
         }
+        if ($requestStateKey !== null) {
+            $builder->setRequestState($requestStateKey, binder: new OriginatingRequestBinder());
+        }
         foreach ($registry->tools() as $tool) {
-            if (array_diff($tool->scopes, $token?->getScopes() ?? []) !== []) {
+            if ((!$allowGatewayTools && $tool->usesClientGateway)
+                || array_diff($tool->scopes, $token?->getScopes() ?? []) !== []) {
                 continue;
             }
             $builder->add(Tool::fromArray($tool->toArray()), new class ($tool, $token, $audit) implements ToolHandlerInterface {
@@ -56,7 +63,9 @@ final class SdkRegistryFactory
 
                 public function execute(array $arguments, ClientGateway $gateway): CallToolResult
                 {
-                    $result = $this->tool->execute($arguments, $gateway->progress(...));
+                    $result = $this->tool->usesClientGateway
+                        ? $this->tool->executeWithGateway($arguments, $gateway)
+                        : $this->tool->execute($arguments, $gateway->progress(...));
                     $output = $result->toArray();
                     $this->audit?->info('mcp.tool.executed', [
                         'tool' => $this->tool->name,

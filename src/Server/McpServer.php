@@ -96,6 +96,20 @@ final class McpServer
     }
 
     /**
+     * Register an SDK-only tool with an explicit, request-scoped client gateway.
+     *
+     * @param array<string, mixed> $inputSchema
+     * @param callable(array<string, mixed>, \Mcp\Server\ClientGateway): mixed $handler
+     * @param list<string> $scopes
+     */
+    public function addGatewayTool(string $name, string $description, array $inputSchema, callable $handler, array $scopes = []): self
+    {
+        return $this->addToolDefinition(new ToolDefinition(
+            $name, $description, $inputSchema, $handler, $scopes, usesClientGateway: true,
+        ));
+    }
+
+    /**
      * Register a tool from a ToolDefinition.
      */
     public function addToolDefinition(ToolDefinition $tool): self

@@ -101,6 +101,10 @@ $registry->addPrompt(new PromptDefinition('test_prompt_with_embedded_resource', 
         'mimeType' => 'text/plain', 'text' => 'Embedded resource content for testing.']]],
     ['role' => 'user', 'content' => ['type' => 'text', 'text' => 'Please process the embedded resource above.']],
 ]));
+$gateway = getenv('ML_MCP_FIXTURE_GATEWAY') === '1';
+if ($gateway) {
+    (require __DIR__ . '/gateway-tools.php')($registry);
+}
 $factory = new Psr17Factory();
 $origin = 'http://127.0.0.1:' . $port;
 $resource = $origin . '/mcp';
@@ -108,7 +112,8 @@ $issuer = $origin . '/issuer';
 $validator = new JwtTokenValidator($issuer, $resource, ['fixture' => new Key(hex2bin($key), 'HS512')], ['HS512']);
 $oauth = new SdkOAuthResource(new ProtectedResourceMetadata($resource, [$issuer], ['fixture:read']), $validator);
 $middleware = new SdkHttpMiddleware($registry, $factory, $factory, oauth: $oauth,
-    sessions: new SdkHttpSessions(new FileSessionStore($state, 120), new FileSessionLock($state, 1)));
+    sessions: $gateway ? null : new SdkHttpSessions(new FileSessionStore($state, 120), new FileSessionLock($state, 1)),
+    requestStateKey: $gateway ? hash_hmac('sha256', 'fixture request state', hex2bin($key), true) : null);
 $headers = getallheaders();
 $request = new ServerRequest($_SERVER['REQUEST_METHOD'], $origin . $_SERVER['REQUEST_URI'],
     $headers, $factory->createStreamFromFile('php://input'));

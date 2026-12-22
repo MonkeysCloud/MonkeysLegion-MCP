@@ -136,6 +136,21 @@ final class McpServerIntegrationTest extends TestCase
         $this->assertSame('greet', $tools[1]['name']);
     }
 
+    public function testLegacyRegistryDoesNotExposeOrExecuteGatewayTools(): void
+    {
+        $called = false;
+        $this->server->addGatewayTool('interactive', 'Needs a gateway', ['type' => 'object'],
+            static function () use (&$called): string {
+                $called = true;
+                return 'unexpected';
+            });
+        $list = $this->server->handle($this->request(2, 'tools/list'));
+        $this->assertNotContains('interactive', array_column($list['result']['tools'], 'name'));
+        $call = $this->server->handle($this->request(3, 'tools/call', ['name' => 'interactive']));
+        $this->assertSame(-32602, $call['error']['code']);
+        $this->assertFalse($called);
+    }
+
     public function testToolsCallSuccess(): void
     {
         $result = $this->server->handle($this->request(3, 'tools/call', [
