@@ -19,17 +19,30 @@ final class ToolDefinition
         public readonly string $description,
         public readonly array $inputSchema,
         private readonly mixed $handler,
-    ) {}
+        public readonly array $scopes = [],
+        public readonly bool $reportsProgress = false,
+    ) {
+        if (!array_is_list($scopes)) {
+            throw new \InvalidArgumentException('Tool scopes must be a list.');
+        }
+        foreach ($scopes as $scope) {
+            if (!is_string($scope) || !preg_match('/\A[\x21\x23-\x5B\x5D-\x7E]+\z/', $scope)) {
+                throw new \InvalidArgumentException('Invalid OAuth tool scope.');
+            }
+        }
+    }
 
     /**
      * Execute the tool handler with the given arguments.
      *
      * @param array<string, mixed> $arguments
      */
-    public function execute(array $arguments): ToolResult
+    public function execute(array $arguments, ?callable $progress = null): ToolResult
     {
         try {
-            $result = ($this->handler)($arguments);
+            $result = $this->reportsProgress
+                ? ($this->handler)($arguments, $progress ?? static function (): void {})
+                : ($this->handler)($arguments);
 
             if ($result instanceof ToolResult) {
                 return $result;

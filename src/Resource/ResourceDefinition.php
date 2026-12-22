@@ -26,6 +26,7 @@ final class ResourceDefinition
         public readonly ?string $description = null,
         public readonly ?string $content = null,
         ?callable $provider = null,
+        public readonly bool $binary = false,
     ) {
         $this->provider = $provider;
     }
@@ -42,6 +43,14 @@ final class ResourceDefinition
         }
 
         return $this->content ?? '';
+    }
+
+    /** @return array{uri:string,mimeType:string,text?:string,blob?:string} */
+    public function contents(): array
+    {
+        $content = $this->read();
+        return ['uri' => $this->uri, 'mimeType' => $this->mimeType]
+            + ($this->binary ? ['blob' => base64_encode($content)] : ['text' => $content]);
     }
 
     /**

@@ -164,28 +164,26 @@ $transport->start($server);
 
 #### Streamable HTTP (Remote)
 
+Both HTTP integrations deny access by default. Configure a non-empty bearer token from a deployment secret and send it on every request as `Authorization: Bearer <token>`. Missing or invalid credentials receive `401` with `WWW-Authenticate: Bearer`. Use HTTPS for remote access.
+
+Requests that send `Origin` must match an exact origin in the configured allowlist (scheme, host, and port as serialized by the client, without a trailing slash). The default empty list rejects all requests carrying `Origin`. Missing `Origin` is permitted for non-browser clients, but never replaces authentication. An unapproved Origin receives `403` before authentication or MCP dispatch. This check does not configure CORS. Stdio is unchanged.
+
 ```php
+use MonkeysLegion\Mcp\Security\HttpAccessPolicy;
 use MonkeysLegion\Mcp\Transport\StreamableHttpTransport;
 
-$transport = new StreamableHttpTransport();
-// In a route handler or controller:
+$token = getenv('MCP_BEARER_TOKEN');
+$accessPolicy = new HttpAccessPolicy(
+    bearerToken: $token === false ? null : $token,
+    allowedOrigins: ['https://app.example.com'],
+);
+$transport = new StreamableHttpTransport(accessPolicy: $accessPolicy);
 $transport->handleRequest($server);
 ```
 
-Or use it directly in a controller:
+When using the SAPI transport, ensure the web server forwards `Authorization` and `Origin` to PHP.
 
-```php
-// POST /mcp
-$body    = file_get_contents('php://input');
-$headers = ['MCP-Protocol-Version' => $_SERVER['HTTP_MCP_PROTOCOL_VERSION'] ?? ''];
-
-$response = $server->handleJson($body, $headers);
-
-foreach ($server->responseHeaders() as $name => $value) {
-    header("{$name}: {$value}");
-}
-echo $response;
-```
+For framework integration, prefer the PSR-15 middleware. If you call `handlePost()` with an explicit headers array, pass the incoming `Authorization` and `Origin` headers along with the MCP headers. Return the response carried by `HttpAccessDeniedException` if thrown. `McpServer::handleJson()` is a protocol API, not an HTTP entry point.
 
 #### PSR-15 Middleware (Recommended for Frameworks)
 
@@ -193,16 +191,53 @@ echo $response;
 use MonkeysLegion\Mcp\Middleware\McpMiddleware;
 
 // Mount on your middleware stack — handles POST, GET, DELETE on /mcp
-$middleware = new McpMiddleware($server, '/mcp');
+$middleware = new McpMiddleware($server, '/mcp', $accessPolicy);
 
-// Or use the Provider for zero-config setup:
+// Or use the Provider with the same HTTP settings:
 use MonkeysLegion\Mcp\Provider\McpProvider;
 
-$provider   = new McpProvider($config['mcp'] ?? []);
+$mcpConfig = $config['mcp'] ?? [];
+$mcpConfig['http']['bearer_token'] = $token === false ? null : $token;
+$provider   = new McpProvider($mcpConfig);
 $middleware = $provider->middleware();  // Auto-wired with server + discovery
 $server     = $provider->server();     // Singleton, pre-scanned
 $transport  = $provider->transport();  // stdio or http based on config
 ```
+
+Authenticated HTTP POST bodies are limited to 1 MiB by default. Set `http.max_request_bytes` to a positive integer to adjust the limit; oversized input receives HTTP `413` before JSON-RPC dispatch. Configure request size and time limits at your web server or proxy as well, because it may buffer the body before PHP sees it. Stdio is unaffected.
+
+#### Experimental SDK-backed HTTP (loopback fixture)
+
+Install `mcp/sdk ~0.10.0`, then construct `SdkHttpMiddleware` with your explicitly trusted registry, PSR-17 response and stream factories, and a deployment-provided bearer token. Mount it instead of the legacy `McpMiddleware` on the chosen path. Without a token, the middleware denies access. The SDK's default loopback Host allowlist remains enforced; use this adapter on a loopback-bound fixture only. The default body limit is 1 MiB (`maxBodyBytes`).
+
+The fixture-token mode supports sessionless POST only. Use OAuth mode for a deployed resource server; never reuse the fixture credential or signing key.
+
+#### OAuth resource server, tool scopes, and session-bound SSE
+
+Install `mcp/sdk ~0.10.0` and, for JWT validation, `firebase/php-jwt ^7.0`. Supply the existing authorization server’s exact issuer and the public MCP endpoint as the expected token audience. The application supplies trusted signing keys, or configures the SDK's `JwtTokenValidator::fromIssuer()` with a PSR-6 cache and a bounded HTTP client. This middleware does not issue tokens or run an authorization server.
+
+```php
+$metadata = new \Mcp\Server\Transport\Http\OAuth\ProtectedResourceMetadata(
+    'https://mcp.example.com/mcp', ['https://login.example.com'], ['invoices:read'],
+);
+$validator = new \Mcp\Server\Transport\Http\OAuth\JwtTokenValidator(
+    'https://login.example.com', $metadata->getResource(), $trustedVerificationKeys,
+    algorithms: ['RS256'], tokenType: 'at+jwt',
+);
+$middleware = new \MonkeysLegion\Mcp\Middleware\SdkHttpMiddleware(
+    $registry, $responseFactory, $streamFactory,
+    oauth: new \MonkeysLegion\Mcp\Security\SdkOAuthResource($metadata, $validator),
+    audit: $logger,
+);
+```
+
+Register `#[McpTool(scopes: ['invoices:read'])]` or use the `scopes:` argument to `addTool()`. All listed scopes are required, and class-level requirements are inherited. Unauthorized tools are hidden from discovery and denied before execution; stdio and the legacy server cannot execute scoped tools. The resource metadata route is public, and OAuth challenges identify it. The optional logger records executed calls with a tool name, principal and argument digests, and outcome; it never includes bearer tokens or raw tool arguments. Restrict access to these logs: a digest of predictable input is not anonymization.
+
+Optionally pass `sessions: new SdkHttpSessions($store, $lock)` with a shared SDK session store and its matching lock. Keep file state outside the web root with restricted permissions; use shared state and locking for multiple replicas. Older clients can initialize, continue with `Mcp-Session-Id`, receive SSE progress during a POST, and terminate with DELETE. Tokens are validated on every request, and the SDK binds sessions to the issuer, subject and client. The `2026-07-28` revision remains stateless. A progress-enabled tool registered with `reportsProgress: true` receives a second callback argument `(float $progress, ?float $total = null, ?string $message = null)`. The HTTP runtime must stream the SDK response body without buffering or stringifying it before headers are sent. Standalone GET event streams, replay/resume, and browser preflights are not provided.
+
+Use HTTPS, enforce the canonical resource host at the ingress, and configure body, request-time and rate limits there. Do not attach app credentials to tool calls. Keep the endpoint registry explicitly trusted.
+
+With Composer dev dependencies, Node.js 22+, npm and curl installed, run `bash tests/Interop/http-conformance.sh` to exercise the fixture with the official MCP conformance CLI `0.2.0`. It binds only to `127.0.0.1`, generates a short-lived signed JWT and temporary session store, and runs targeted scenarios across the three revisions: tool discovery and calls, typed tool errors, resource and template reads, and prompt discovery and retrieval. It also checks initialize and ping on the older revisions and missing-resource behavior on `2026-07-28`. Set `ML_MCP_FIXTURE_PORT` if port 18479 is in use. The harness removes the disposable server and results on exit. It also exercises authenticated session creation/deletion and streamed tool progress on the older revisions. It does not run the full conformance suite, perform a real authorization-server login, or attest production readiness.
 
 ### 5. Resources & Templates
 
@@ -235,6 +270,7 @@ use MonkeysLegion\Mcp\Client\ClientConfig;
 $client = new McpClient(new ClientConfig(
     serverUrl: 'https://example.com/mcp',
     timeout: 30,
+    headers: ['Authorization' => 'Bearer ' . $token], // Token from your deployment secret
 ));
 
 // Initialize session
@@ -279,6 +315,11 @@ mcp:
   transport: "stdio"           # stdio | streamable-http
   endpoint: "/mcp"             # HTTP endpoint (streamable-http only)
   protocol_version: "2025-03-26"
+
+  http:
+    # Set bearer_token from a deployment secret in the provider config.
+    allowed_origins: []
+    max_request_bytes: 1048576
 
   scan:
     directories:
@@ -342,13 +383,13 @@ AttributeScanner::scanDirectory($server, __DIR__ . '/app/Mcp', 'App\\Mcp');
 composer test
 ```
 
-196 tests, 354 assertions covering:
+The suite covers:
 
 - JSON-RPC 2.0 engine (messages, responses, errors)
 - All MCP handlers (initialize, ping, tools, resources, prompts)
 - Schema generation and validation
 - Attribute scanning and discovery
-- PSR-15 middleware (routing, headers, POST/GET/DELETE)
+- HTTP authorization and Origin checks, including PSR-15 middleware routing
 - DI provider (factories, singletons, config, discovery)
 - Stdio transport with in-memory streams
 - Full server integration

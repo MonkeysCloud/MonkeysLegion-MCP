@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace MonkeysLegion\Mcp\Middleware;
 
+use MonkeysLegion\Mcp\Security\HttpAccessPolicy;
+use MonkeysLegion\Mcp\Security\HttpRequestBodyLimit;
 use MonkeysLegion\Mcp\Server\McpServer;
 use MonkeysLegion\Mcp\Support\JsonResponse;
 
@@ -36,6 +38,8 @@ final class McpMiddleware implements MiddlewareInterface
     public function __construct(
         private readonly McpServer $server,
         private readonly string $endpoint = '/mcp',
+        private readonly HttpAccessPolicy $accessPolicy = new HttpAccessPolicy(),
+        private readonly HttpRequestBodyLimit $bodyLimit = new HttpRequestBodyLimit(),
     ) {}
 
     public function process(
@@ -47,6 +51,11 @@ final class McpMiddleware implements MiddlewareInterface
         // Only intercept requests to our endpoint
         if ($path !== $this->endpoint) {
             return $handler->handle($request);
+        }
+
+        $rejection = $this->accessPolicy->rejection($request->getHeaders());
+        if ($rejection !== null) {
+            return $rejection;
         }
 
         $method = strtoupper($request->getMethod());
@@ -67,7 +76,10 @@ final class McpMiddleware implements MiddlewareInterface
      */
     private function handlePost(ServerRequestInterface $request): ResponseInterface
     {
-        $body = (string) $request->getBody();
+        $body = $this->bodyLimit->fromStream($request->getBody());
+        if ($body instanceof JsonResponse) {
+            return $body;
+        }
 
         if ($body === '') {
             return new JsonResponse(

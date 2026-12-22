@@ -39,6 +39,8 @@ final class JsonResponse implements ResponseInterface
             $status >= 200 && $status < 300 => 'OK',
             $status === 405 => 'Method Not Allowed',
             $status === 400 => 'Bad Request',
+            $status === 401 => 'Unauthorized',
+            $status === 403 => 'Forbidden',
             default         => 'OK',
         };
 

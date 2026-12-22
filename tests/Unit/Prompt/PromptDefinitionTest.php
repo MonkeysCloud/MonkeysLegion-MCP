@@ -63,6 +63,20 @@ final class PromptDefinitionTest extends TestCase
         $this->assertSame('user', $resolved[1]['role']);
     }
 
+    public function testResolvePreservesTypedContentAndInterpolatesEmbeddedResource(): void
+    {
+        $image = ['type' => 'image', 'data' => 'eA==', 'mimeType' => 'image/png'];
+        $prompt = new PromptDefinition('attachments', 'Typed content', messages: [
+            ['role' => 'user', 'content' => $image],
+            ['role' => 'user', 'content' => ['type' => 'resource', 'resource' => [
+                'uri' => 'test://{id}', 'text' => 'Item {id}', 'mimeType' => 'text/plain',
+            ]]],
+        ]);
+        $result = $prompt->resolve(['id' => '42']);
+        self::assertSame($image, $result[0]['content']);
+        self::assertSame(['uri' => 'test://42', 'text' => 'Item 42', 'mimeType' => 'text/plain'], $result[1]['content']['resource']);
+    }
+
     public function testToArray(): void
     {
         $prompt = $this->makePrompt();

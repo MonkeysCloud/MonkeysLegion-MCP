@@ -7,6 +7,11 @@ mcp:
   endpoint: "/mcp"            # HTTP endpoint path (streamable-http only)
   protocol_version: "2025-03-26"
 
+  http:
+    # Set bearer_token from a deployment secret in the provider config. Unset denies all HTTP access.
+    allowed_origins: []      # Exact HTTP(S) origins; empty denies requests carrying Origin
+    max_request_bytes: 1048576 # Maximum JSON-RPC POST body size, in bytes
+
   scan:
     directories:
       - path: "app/Mcp"

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace MonkeysLegion\Mcp\Tests\Unit\Discovery;
 
+use MonkeysLegion\Mcp\Attributes\McpTool;
 use MonkeysLegion\Mcp\Discovery\AttributeScanner;
 use MonkeysLegion\Mcp\Protocol\ServerInfo;
 use MonkeysLegion\Mcp\Server\McpServer;
@@ -28,6 +29,19 @@ final class AttributeScannerTest extends TestCase
         $tools = $this->server->tools();
         $this->assertArrayHasKey('calculator_add', $tools);
         $this->assertSame('Add two numbers', $tools['calculator_add']->description);
+    }
+
+    public function testInheritedScopesDeduplicateOnlyExactMatches(): void
+    {
+        AttributeScanner::scan($this->server, [new #[McpTool(scopes: ['01', 'Read'])] class {
+            #[McpTool(scopes: ['1', '01', 'read'])]
+            public function fixture(): string
+            {
+                return 'fixture';
+            }
+        }]);
+
+        self::assertSame(['01', 'Read', '1', 'read'], $this->server->tools()['fixture']->scopes);
     }
 
     public function testScanDiscoversToolWithoutExplicitName(): void

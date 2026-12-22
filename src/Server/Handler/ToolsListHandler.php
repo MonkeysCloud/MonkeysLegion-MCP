@@ -21,7 +21,7 @@ final class ToolsListHandler implements HandlerInterface
     {
         $tools = array_map(
             fn($tool) => $tool->toArray(),
-            array_values($server->tools()),
+            array_values(array_filter($server->tools(), static fn ($tool) => $tool->scopes === [])),
         );
 
         return Response::success($id, ['tools' => $tools]);

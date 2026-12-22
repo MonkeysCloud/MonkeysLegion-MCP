@@ -3,7 +3,12 @@ declare(strict_types=1);
 
 namespace MonkeysLegion\Mcp\Transport;
 
+use MonkeysLegion\Mcp\Exceptions\HttpAccessDeniedException;
+use MonkeysLegion\Mcp\Security\HttpAccessPolicy;
+use MonkeysLegion\Mcp\Security\HttpRequestBodyLimit;
+use MonkeysLegion\Mcp\Support\JsonResponse;
 use MonkeysLegion\Mcp\Server\McpServer;
+use Psr\Http\Message\ResponseInterface;
 
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -18,10 +23,12 @@ final class StreamableHttpTransport implements TransportInterface
 {
     public function __construct(
         private readonly LoggerInterface $logger = new NullLogger(),
+        private readonly HttpAccessPolicy $accessPolicy = new HttpAccessPolicy(),
+        private readonly HttpRequestBodyLimit $bodyLimit = new HttpRequestBodyLimit(),
     ) {}
 
     /**
-     * Start is a no-op for HTTP — use handleRequest() directly from a controller/route.
+     * Handle the current HTTP request; unlike stdio, there is no request loop.
      */
     public function start(McpServer $server): void
     {
@@ -49,6 +56,12 @@ final class StreamableHttpTransport implements TransportInterface
             return;
         }
 
+        $rejection = $this->accessPolicy->rejection($this->requestHeaders());
+        if ($rejection !== null) {
+            $this->emitRejection($rejection);
+            return;
+        }
+
         // Method not allowed
         http_response_code(405);
         header('Content-Type: application/json');
@@ -58,16 +71,40 @@ final class StreamableHttpTransport implements TransportInterface
     /**
      * Handle a POST request containing JSON-RPC messages.
      *
-     * Can also be called directly with a request body for framework integration.
+     * With explicit headers, no SAPI output is emitted and access denials are thrown.
+     * Omit headers to read them from PHP globals and emit the HTTP response.
+     *
+     * @param array<string, string|array<string>>|null $headers
+     * @throws HttpAccessDeniedException
      */
-    public function handlePost(McpServer $server, ?string $body = null, array $headers = []): string
-    {
-        $body = $body ?? file_get_contents('php://input');
-        if ($body === false || $body === '') {
+    public function handlePost(
+        McpServer $server,
+        ?string $body = null,
+        #[\SensitiveParameter] ?array $headers = null,
+    ): string {
+        $emit = $headers === null;
+        $requestHeaders = $headers ?? $this->requestHeaders();
+        $rejection = $this->accessPolicy->rejection($requestHeaders);
+        if ($rejection !== null) {
+            if (!$emit) {
+                throw new HttpAccessDeniedException($rejection);
+            }
+
+            return $this->emitRejection($rejection);
+        }
+
+        $body = $this->bodyLimit->fromSapi($body);
+        if ($body instanceof JsonResponse) {
+            if (!$emit) {
+                throw new HttpAccessDeniedException($body);
+            }
+            return $this->emitRejection($body);
+        }
+        if ($body === '') {
             $response = json_encode(['jsonrpc' => '2.0', 'id' => null, 'error' => [
                 'code' => -32700, 'message' => 'Empty request body',
             ]]);
-            if ($headers === []) {
+            if ($emit) {
                 http_response_code(400);
                 header('Content-Type: application/json');
                 echo $response;
@@ -75,12 +112,18 @@ final class StreamableHttpTransport implements TransportInterface
             return $response;
         }
 
-        // Extract MCP headers from PHP globals or provided headers
-        $mcpHeaders = $headers !== [] ? $headers : $this->extractMcpHeaders();
+        // Only protocol negotiation headers belong in the JSON-RPC server.
+        $mcpHeaders = [];
+        foreach ($requestHeaders as $name => $value) {
+            $name = strtolower($name);
+            if (in_array($name, ['mcp-protocol-version', 'mcp-session-id'], true) && is_string($value)) {
+                $mcpHeaders[$name] = $value;
+            }
+        }
 
         $response = $server->handleJson($body, $mcpHeaders);
 
-        if ($headers === []) {
+        if ($emit) {
             // Send response via PHP output
             http_response_code(200);
             foreach ($server->responseHeaders() as $name => $value) {
@@ -102,6 +145,12 @@ final class StreamableHttpTransport implements TransportInterface
      */
     public function handleGet(McpServer $server): void
     {
+        $rejection = $this->accessPolicy->rejection($this->requestHeaders());
+        if ($rejection !== null) {
+            $this->emitRejection($rejection);
+            return;
+        }
+
         http_response_code(200);
         header('Content-Type: text/event-stream');
         header('Cache-Control: no-cache');
@@ -125,26 +174,44 @@ final class StreamableHttpTransport implements TransportInterface
     }
 
     /**
-     * Extract MCP-related headers from PHP globals.
+     * Extract access and protocol headers from PHP globals.
      *
-     * @return array<string, string>
+     * @return array<string, string|list<string>>
      */
-    private function extractMcpHeaders(): array
+    private function requestHeaders(): array
     {
         $headers = [];
 
         // Apache/nginx expose headers as HTTP_* server variables
         $headerMap = [
+            'HTTP_AUTHORIZATION'       => 'Authorization',
+            'HTTP_ORIGIN'               => 'Origin',
             'HTTP_MCP_PROTOCOL_VERSION' => 'MCP-Protocol-Version',
             'HTTP_MCP_SESSION_ID'       => 'MCP-Session-Id',
         ];
 
         foreach ($headerMap as $serverKey => $headerName) {
-            if (isset($_SERVER[$serverKey])) {
-                $headers[$headerName] = $_SERVER[$serverKey];
+            if (array_key_exists($serverKey, $_SERVER)) {
+                $value = $_SERVER[$serverKey];
+                $headers[$headerName] = is_string($value) ? $value : [];
             }
         }
 
         return $headers;
+    }
+
+    private function emitRejection(ResponseInterface $response): string
+    {
+        http_response_code($response->getStatusCode());
+        foreach ($response->getHeaders() as $name => $values) {
+            foreach ($values as $value) {
+                header("{$name}: {$value}");
+            }
+        }
+
+        $body = (string) $response->getBody();
+        echo $body;
+
+        return $body;
     }
 }

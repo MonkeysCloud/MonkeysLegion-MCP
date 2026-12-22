@@ -32,7 +32,7 @@ final class ToolsCallHandler implements HandlerInterface
         }
 
         $tools = $server->tools();
-        if (!isset($tools[$name])) {
+        if (!isset($tools[$name]) || $tools[$name]->scopes !== []) {
             return Response::invalidParams($id, "Unknown tool: {$name}");
         }
 
