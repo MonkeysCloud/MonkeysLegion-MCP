@@ -17,6 +17,7 @@ jobs:
         with:
           php-version: ${{ matrix.php }}
           coverage: none
+          extensions: curl
       - run: composer validate --strict
       - run: composer install --no-interaction --prefer-dist --no-scripts --no-plugins
       - run: vendor/bin/phpunit --fail-on-skipped
@@ -30,5 +31,7 @@ jobs:
         working-directory: tests/Interop
       - run: npm test
         working-directory: tests/Interop
+      - run: bash tests/Interop/client-conformance.sh
+        timeout-minutes: 2
       - run: bash tests/Interop/http-conformance.sh
         timeout-minutes: 4

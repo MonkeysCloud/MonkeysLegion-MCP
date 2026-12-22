@@ -13,6 +13,9 @@ use MonkeysLegion\Mcp\Exceptions\TransportException;
  */
 final class McpClient
 {
+    private const string STATELESS_VERSION = '2026-07-28';
+    private const array CLIENT_INFO = ['name' => 'MonkeysLegion-MCP-Client', 'version' => '1.0.0'];
+
     /** @var array<string, array<string, mixed>> Discovered tools cache */
     private array $tools = [];
 
@@ -37,13 +40,19 @@ final class McpClient
      */
     public function initialize(): array
     {
+        if ($this->protocolVersion === self::STATELESS_VERSION) {
+            $result = $this->send('server/discover');
+            $versions = $result['supportedVersions'] ?? null;
+            if (!is_array($versions) || !in_array($this->protocolVersion, $versions, true)) {
+                throw new TransportException('MCP server does not advertise the requested stateless protocol version');
+            }
+            return $result;
+        }
+
         $result = $this->send('initialize', [
             'protocolVersion' => $this->config->requestedVersion,
             'capabilities'    => new \stdClass(),
-            'clientInfo'      => [
-                'name'    => 'MonkeysLegion-MCP-Client',
-                'version' => '1.0.0',
-            ],
+            'clientInfo'      => self::CLIENT_INFO,
         ]);
 
         if (isset($result['protocolVersion'])) {
@@ -171,6 +180,13 @@ final class McpClient
      */
     private function send(string $method, array $params = []): array
     {
+        if ($this->protocolVersion === self::STATELESS_VERSION) {
+            $params['_meta'] = [
+                'io.modelcontextprotocol/protocolVersion' => $this->protocolVersion,
+                'io.modelcontextprotocol/clientInfo' => self::CLIENT_INFO,
+                'io.modelcontextprotocol/clientCapabilities' => new \stdClass(),
+            ];
+        }
         $payload = [
             'jsonrpc' => '2.0',
             'id'      => bin2hex(random_bytes(8)),
@@ -213,11 +229,25 @@ final class McpClient
 
         $headers = array_merge([
             'Content-Type'         => 'application/json',
-            'Accept'               => 'application/json',
+            'Accept'               => 'application/json, text/event-stream',
             'MCP-Protocol-Version' => $this->protocolVersion,
         ], $this->config->headers);
 
-        if ($this->sessionId !== null) {
+        $stateless = $this->protocolVersion === self::STATELESS_VERSION;
+        if ($stateless) {
+            $headers['Mcp-Method'] = $payload['method'];
+            $name = match ($payload['method']) {
+                'tools/call', 'prompts/get' => $payload['params']->name,
+                'resources/read' => $payload['params']->uri,
+                default => null,
+            };
+            if ($name !== null) {
+                if (preg_match('/[\x00-\x1f\x7f]/', $name)) {
+                    throw new TransportException('Invalid MCP name header value');
+                }
+                $headers['Mcp-Name'] = $name;
+            }
+        } elseif ($this->sessionId !== null) {
             $headers['MCP-Session-Id'] = $this->sessionId;
         }
 
@@ -235,8 +265,8 @@ final class McpClient
             ),
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_SSL_VERIFYHOST => 2,
-            CURLOPT_HEADERFUNCTION => function (mixed $ch, string $header): int {
-                if (stripos($header, 'MCP-Session-Id:') === 0) {
+            CURLOPT_HEADERFUNCTION => function (mixed $ch, string $header) use ($stateless): int {
+                if (!$stateless && stripos($header, 'MCP-Session-Id:') === 0) {
                     $this->sessionId = trim(substr($header, 15));
                 }
                 return strlen($header);
@@ -246,13 +276,21 @@ final class McpClient
         $body = curl_exec($ch);
         $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $err  = curl_error($ch);
-        curl_close($ch);
+        $contentType = (string) curl_getinfo($ch, CURLINFO_CONTENT_TYPE);
 
         if ($body === false || $code >= 400) {
             throw new TransportException("MCP request failed: {$err} (HTTP {$code})");
         }
 
-        $response = json_decode((string) $body, true, 512, JSON_THROW_ON_ERROR);
+        if (!isset($payload['id'])) {
+            return [];
+        }
+        $response = str_starts_with(strtolower($contentType), 'text/event-stream')
+            ? $this->readSseResponse($body, $payload['id'])
+            : json_decode($body, true, 512, JSON_THROW_ON_ERROR);
+        if (!is_array($response) || ($response['id'] ?? null) !== $payload['id']) {
+            throw new TransportException('MCP response did not match the request ID');
+        }
 
         if (isset($response['error'])) {
             $errMsg   = $response['error']['message'] ?? 'Unknown MCP error';
@@ -261,5 +299,27 @@ final class McpClient
         }
 
         return $response['result'] ?? [];
+    }
+
+    /** Read the terminal JSON-RPC reply from a completed POST stream. */
+    private function readSseResponse(string $body, string $id): array
+    {
+        foreach (explode("\n\n", str_replace(["\r\n", "\r"], "\n", $body)) as $event) {
+            $data = [];
+            foreach (explode("\n", $event) as $line) {
+                if (str_starts_with($line, 'data:')) {
+                    $value = substr($line, 5);
+                    $data[] = str_starts_with($value, ' ') ? substr($value, 1) : $value;
+                }
+            }
+            if ($data !== []) {
+                $message = json_decode(implode("\n", $data), true);
+                if (is_array($message) && ($message['id'] ?? null) === $id
+                    && (isset($message['result']) || isset($message['error']))) {
+                    return $message;
+                }
+            }
+        }
+        throw new TransportException('MCP stream ended without a matching response');
     }
 }
