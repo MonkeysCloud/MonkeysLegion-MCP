@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+work=$(mktemp -d)
+server=''
+cleanup() {
+    if [[ -n $server ]]; then kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true; fi
+    rm -rf "$work"
+}
+trap cleanup EXIT
+export ML_MCP_FIXTURE_TOKEN=$(php -r 'echo bin2hex(random_bytes(32));')
+port=${ML_MCP_FIXTURE_PORT:-18479}
+[[ $port =~ ^[1-9][0-9]{0,4}$ ]] && (( port <= 65535 )) || { echo 'Invalid fixture port' >&2; exit 1; }
+export ML_MCP_FIXTURE_URL="http://127.0.0.1:$port/mcp"
+mkdir "$work/public"
+php -S "127.0.0.1:$port" -t "$work/public" "$PWD/tests/Fixtures/sdk-http-server.php" >"$work/server.log" 2>&1 &
+server=$!
+ready=''
+for attempt in {1..30}; do
+    kill -0 "$server" 2>/dev/null || { cat "$work/server.log" >&2; exit 1; }
+    status=$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' --max-time 1 "$ML_MCP_FIXTURE_URL" || true)
+    if [[ $status == 401 ]]; then ready=yes; break; fi
+    sleep .1
+done
+[[ $ready == yes ]] || { cat "$work/server.log" >&2; exit 1; }
+# Confirm that the installed middleware is reachable with our per-run credential.
+status=$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' --max-time 2 \
+    -H "Authorization: Bearer $ML_MCP_FIXTURE_TOKEN" "$ML_MCP_FIXTURE_URL")
+[[ $status == 405 ]] || { echo "Unexpected authenticated GET status: $status" >&2; exit 1; }
+
+# Install and run the pinned CLI without exposing the credential to npm itself.
+cli=$(env -u ML_MCP_FIXTURE_TOKEN npm exec --yes --package=@modelcontextprotocol/conformance@0.2.0 -- which conformance)
+for revision in 2025-06-18 2025-11-25 2026-07-28; do
+    for scenario in tools-list tools-call-simple-text tools-call-error resources-list resources-read-text; do
+        result="$work/$revision/$scenario"
+        mkdir -p "$result"
+        node --import "$PWD/tests/Interop/http-fixture-auth.mjs" "$cli" server \
+            --url "$ML_MCP_FIXTURE_URL" --spec-version "$revision" --scenario "$scenario" \
+            --timeout 10000 --output-dir "$result"
+        node --input-type=module - "$result" <<'JS'
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+const root = process.argv[2];
+const paths = readdirSync(root, { recursive: true }).filter(path => path.endsWith('checks.json'));
+const checks = paths.flatMap(path => JSON.parse(readFileSync(join(root, path), 'utf8')));
+if (!checks.some(check => check.status === 'SUCCESS') || checks.some(check => check.status === 'FAILURE')) {
+    throw new Error('Expected a nonempty passing conformance scenario');
+}
+JS
+    done
+done

@@ -212,6 +212,8 @@ Install `mcp/sdk ~0.10.0`, then construct `SdkHttpMiddleware` with your explicit
 
 The endpoint supports sessionless POST for the three tested protocol revisions. GET and DELETE return `405`; persistent streams, OAuth, scope checks, and browser cross-origin preflights are not implemented. This is not a production authorization configuration.
 
+With Composer dev dependencies, Node.js 22+, npm and curl installed, run `bash tests/Interop/http-conformance.sh` to exercise the fixture with the official MCP conformance CLI `0.2.0`. It binds only to `127.0.0.1`, generates a one-run bearer token, and runs five scenarios across the three target revisions: tools list, simple text calls, typed tool errors, resources list, and text resource reads. Set `ML_MCP_FIXTURE_PORT` if port 18479 is in use. The harness removes the disposable server and results on exit. It does not run the full conformance suite or attest OAuth, persistent sessions, or production readiness.
+
 ### 5. Resources & Templates
 
 ```php
