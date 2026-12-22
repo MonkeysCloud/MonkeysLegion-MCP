@@ -74,10 +74,17 @@ $response = $middleware->process($request, new readonly class ($factory) impleme
     }
 });
 
-http_response_code($response->getStatusCode());
+$status = $response->getStatusCode();
 foreach ($response->getHeaders() as $name => $values) {
     foreach ($values as $value) {
-        header("$name: $value", false);
+        header("$name: $value", false, $status);
     }
 }
-echo (string) $response->getBody();
+http_response_code($status);
+$body = $response->getBody();
+while (!$body->eof()) {
+    echo $body->read(8192);
+    if (connection_aborted()) {
+        break;
+    }
+}
