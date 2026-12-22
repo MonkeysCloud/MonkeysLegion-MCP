@@ -21,3 +21,12 @@ jobs:
       - run: composer install --no-interaction --prefer-dist --no-scripts --no-plugins
       - run: vendor/bin/phpunit --fail-on-skipped
       - run: composer audit --no-interaction
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: tests/Interop/package-lock.json
+      - run: npm ci --ignore-scripts
+        working-directory: tests/Interop
+      - run: npm test
+        working-directory: tests/Interop

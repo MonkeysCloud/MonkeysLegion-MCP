@@ -1,0 +1,11 @@
+{
+  "name": "interop",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "test": "node --test stdio.test.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3"
+  }
+}
