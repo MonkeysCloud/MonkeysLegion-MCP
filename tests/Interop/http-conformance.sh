@@ -31,7 +31,14 @@ status=$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' --max-time 2 \
 # Install and run the pinned CLI without exposing the credential to npm itself.
 cli=$(env -u ML_MCP_FIXTURE_TOKEN npm exec --yes --package=@modelcontextprotocol/conformance@0.2.0 -- which conformance)
 for revision in 2025-06-18 2025-11-25 2026-07-28; do
-    for scenario in tools-list tools-call-simple-text tools-call-error resources-list resources-read-text; do
+    scenarios=(tools-list tools-call-simple-text tools-call-error resources-list resources-read-text
+        resources-templates-read prompts-list prompts-get-simple prompts-get-with-args)
+    if [[ $revision == 2026-07-28 ]]; then
+        scenarios+=(sep-2164-resource-not-found)
+    else
+        scenarios+=(server-initialize ping)
+    fi
+    for scenario in "${scenarios[@]}"; do
         result="$work/$revision/$scenario"
         mkdir -p "$result"
         node --import "$PWD/tests/Interop/http-fixture-auth.mjs" "$cli" server \
