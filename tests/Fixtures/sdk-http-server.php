@@ -10,6 +10,7 @@ use Mcp\Server\Transport\Http\OAuth\ProtectedResourceMetadata;
 use MonkeysLegion\Mcp\Middleware\SdkHttpMiddleware;
 use MonkeysLegion\Mcp\Prompt\PromptDefinition;
 use MonkeysLegion\Mcp\Protocol\ServerInfo;
+use MonkeysLegion\Mcp\Resource\ResourceDefinition;
 use MonkeysLegion\Mcp\Resource\ResourceTemplate;
 use MonkeysLegion\Mcp\Security\SdkOAuthResource;
 use MonkeysLegion\Mcp\Server\McpServer;
@@ -54,6 +55,36 @@ $registry->addTool('test_tool_with_progress', 'Report deterministic progress', [
         }
         return 'fixture complete';
     }, scopes: ['fixture:read'], reportsProgress: true);
+$png = ['type' => 'image', 'mimeType' => 'image/png',
+    'data' => 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aB9sAAAAASUVORK5CYII='];
+$registry->addResourceDefinition(new ResourceDefinition('static_binary', 'test://static-binary', 'image/png',
+    content: base64_decode($png['data'], true), binary: true));
+$pcm = str_repeat("\0", 160);
+$wave = 'RIFF' . pack('V', 36 + strlen($pcm)) . 'WAVEfmt ' . pack('VvvVVvv', 16, 1, 1, 8000, 8000, 1, 8)
+    . 'data' . pack('V', strlen($pcm)) . $pcm;
+$embedded = ['type' => 'resource', 'resource' => ['uri' => 'test://embedded-resource',
+    'mimeType' => 'text/plain', 'text' => 'This is an embedded resource content.']];
+foreach ([
+    'test_image_content' => [$png],
+    'test_audio_content' => [['type' => 'audio', 'mimeType' => 'audio/wav', 'data' => base64_encode($wave)]],
+    'test_embedded_resource' => [$embedded],
+    'test_multiple_content_types' => [['type' => 'text', 'text' => 'Multiple content types test:'], $png,
+        ['type' => 'resource', 'resource' => ['uri' => 'test://mixed-content-resource',
+            'mimeType' => 'application/json', 'text' => '{"test":"data","value":123}']]],
+] as $name => $content) {
+    $registry->addTool($name, 'Return fixed fixture content', ['type' => 'object'], static fn (): ToolResult => new ToolResult($content));
+}
+$registry->addPrompt(new PromptDefinition('test_prompt_with_image', 'Fixed image prompt', messages: [
+    ['role' => 'user', 'content' => $png],
+    ['role' => 'user', 'content' => ['type' => 'text', 'text' => 'Please analyze the image above.']],
+]));
+$registry->addPrompt(new PromptDefinition('test_prompt_with_embedded_resource', 'Fixed resource prompt', arguments: [
+    'resourceUri' => ['description' => 'Fixture URI', 'required' => true],
+], messages: [
+    ['role' => 'user', 'content' => ['type' => 'resource', 'resource' => ['uri' => '{resourceUri}',
+        'mimeType' => 'text/plain', 'text' => 'Embedded resource content for testing.']]],
+    ['role' => 'user', 'content' => ['type' => 'text', 'text' => 'Please process the embedded resource above.']],
+]));
 $factory = new Psr17Factory();
 $origin = 'http://127.0.0.1:' . $port;
 $resource = $origin . '/mcp';

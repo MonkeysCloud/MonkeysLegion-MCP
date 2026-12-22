@@ -74,9 +74,7 @@ final class SdkRegistryFactory
 
                 public function read(string $uri, ClientGateway $gateway): ReadResourceResult
                 {
-                    return ReadResourceResult::fromArray(['contents' => [[
-                        'uri' => $uri, 'mimeType' => $this->resource->mimeType, 'text' => $this->resource->read(),
-                    ]]]);
+                    return ReadResourceResult::fromArray(['contents' => [$this->resource->contents()]]);
                 }
             });
         }

@@ -9,6 +9,12 @@ This candidate changes the legacy HTTP default: requests no longer reach the MCP
 - Deploy a disposable HTTPS endpoint with the intended issuer, audience, ingress limits, and shared session storage. Confirm protected-resource discovery, a real authorization flow, scope step-up, session owner isolation, token rotation and session expiry, POST progress delivery through the proxy, and DELETE teardown. The local fixture signs its own disposable tokens; it is not a substitute for that deployment check.
 - The current official CLI coverage is targeted. CLI 0.2.0 has no bearer option; the fixture adapter supplies credentials to `fetch`, but the standard-header scenario also makes requests through another HTTP client. Do not interpret its authentication failures as protocol results or weaken authentication to make that scenario pass. Standalone GET SSE, stream replay/resumption, live subscriptions, and hosted authorization-server testing are not attested.
 
+## Frozen requirements sweep
+
+Run `bash tests/Interop/http-conformance.sh requirements` to run the official server requirements sets for `2025-11-25` and `2026-07-28`. It uses the same authenticated loopback fixture as the targeted suite, retains the CLI's failing exit status, and does not supply an expected-failure baseline. The CLI does not publish a frozen set for `2025-06-18`; the targeted suite still exercises that version.
+
+The expanded targeted suite passes 57 scenarios / 123 checks, including typed tool and prompt content and binary resources. The requirements sweep is **not green**: 57 passed / 9 failed for `2025-11-25`, and 108 passed / 59 failed for `2026-07-28`, including extension and pending checks reported separately by the CLI. Remaining failures include client interaction (sampling, elicitation, roots), resource subscriptions, stateless and header cases, and experimental Tasks. DNS/header failures must be classified against the authenticated harness before attributing them to the adapter. This sweep covers servers, not MCP clients or a hosted OAuth issuer.
+
 ## Coordinated publication
 
 1. Obtain the maintainer's approval of the reviewed commit, target version, disclosure plan, and exact publication window. Confirm the public default branch and upstream SDK versions still match what was reviewed. Resolve differences privately and rerun checks if needed.

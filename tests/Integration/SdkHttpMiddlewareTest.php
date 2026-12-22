@@ -6,6 +6,7 @@ namespace MonkeysLegion\Mcp\Tests\Integration;
 
 use MonkeysLegion\Mcp\Middleware\SdkHttpMiddleware;
 use MonkeysLegion\Mcp\Protocol\ServerInfo;
+use MonkeysLegion\Mcp\Resource\ResourceDefinition;
 use MonkeysLegion\Mcp\Server\McpServer;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Nyholm\Psr7\ServerRequest;
@@ -47,6 +48,8 @@ final class SdkHttpMiddlewareTest extends TestCase
         self::assertSame(['label'], array_column($list['tools'], 'name'));
         $result = $this->rpc($middleware, 'tools/call', $meta + ['name' => 'label', 'arguments' => new \stdClass()], $revision);
         self::assertSame('fixture', $result['content'][0]['text']);
+        $binary = $this->rpc($middleware, 'resources/read', $meta + ['uri' => 'fixture://binary'], $revision);
+        self::assertEquals(['uri' => 'fixture://binary', 'mimeType' => 'application/octet-stream', 'blob' => 'AP8='], $binary['contents'][0]);
     }
 
     public static function revisions(): iterable
@@ -80,6 +83,8 @@ final class SdkHttpMiddlewareTest extends TestCase
     {
         $registry = new McpServer(new ServerInfo('http-fixture', '1.0.0'));
         $registry->addTool('label', 'Return a fixed label', ['type' => 'object'], static fn (): string => 'fixture');
+        $registry->addResourceDefinition(new ResourceDefinition('binary', 'fixture://binary', 'application/octet-stream',
+            content: "\x00\xff", binary: true));
         $factory = new Psr17Factory();
         return new SdkHttpMiddleware($registry, $factory, $factory, 'fixture-only', maxBodyBytes: $limit);
     }
@@ -108,8 +113,9 @@ final class SdkHttpMiddlewareTest extends TestCase
             'Mcp-Protocol-Version' => $revision,
             'Mcp-Method' => $frame['method'] ?? 'ping',
         ];
-        if (isset($frame['params']['name'])) {
-            $headers['Mcp-Name'] = $frame['params']['name'];
+        $name = $frame['params']['name'] ?? $frame['params']['uri'] ?? null;
+        if ($name !== null) {
+            $headers['Mcp-Name'] = $name;
         }
         return $middleware->process(new ServerRequest('POST', 'http://localhost/mcp', $headers, $body), $handler);
     }

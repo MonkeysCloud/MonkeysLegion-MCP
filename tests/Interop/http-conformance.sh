@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+mode=${1:-targeted}
+[[ $# -le 1 && ( $mode == targeted || $mode == requirements ) ]] || { echo 'Usage: http-conformance.sh [targeted|requirements]' >&2; exit 2; }
 work=$(mktemp -d)
 server=''
 cleanup() {
@@ -51,9 +53,23 @@ unset limited_token
 [[ $status == 403 ]] && grep -qi '^WWW-Authenticate: .*error="insufficient_scope"' "$work/challenge" \
     || { echo "Unexpected missing-scope challenge (HTTP $status)" >&2; exit 1; }
 
+if [[ $mode == requirements ]]; then
+    # The tool provides frozen requirement sets for these two revisions only.
+    # Preserve failures: unsupported scenarios are not a successful run.
+    status=0
+    for revision in 2025-11-25 2026-07-28; do
+        node --import "$PWD/tests/Interop/http-fixture-auth.mjs" "$cli" server \
+            --url "$ML_MCP_FIXTURE_URL" --requirements "$revision" \
+            --timeout 3000 --output-dir "$work/$revision" || status=1
+    done
+    exit "$status"
+fi
+
 for revision in 2025-06-18 2025-11-25 2026-07-28; do
-    scenarios=(tools-list tools-call-simple-text tools-call-error resources-list resources-read-text
-        resources-templates-read prompts-list prompts-get-simple prompts-get-with-args)
+    scenarios=(tools-list tools-call-simple-text tools-call-error tools-call-image tools-call-audio
+        tools-call-embedded-resource tools-call-mixed-content resources-list resources-read-text resources-read-binary
+        resources-templates-read prompts-list prompts-get-simple prompts-get-with-args
+        prompts-get-embedded-resource prompts-get-with-image)
     if [[ $revision == 2026-07-28 ]]; then
         scenarios+=(sep-2164-resource-not-found)
     else

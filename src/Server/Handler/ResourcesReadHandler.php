@@ -29,11 +29,7 @@ final class ResourcesReadHandler implements HandlerInterface
         foreach ($server->resources() as $resource) {
             if ($resource->uri === $uri) {
                 return Response::success($id, [
-                    'contents' => [[
-                        'uri'      => $resource->uri,
-                        'text'     => $resource->read(),
-                        'mimeType' => $resource->mimeType,
-                    ]],
+                    'contents' => [$resource->contents()],
                 ]);
             }
         }

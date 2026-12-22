@@ -12,7 +12,7 @@ final readonly class PromptDefinition
      * @param string                                                    $name        Prompt name
      * @param string                                                    $description Human-readable description
      * @param array<string, array{description: string, required?: bool}> $arguments   Named arguments with metadata
-     * @param list<array{role: string, content: array{type: string, text: string}}> $messages Template messages
+     * @param list<array{role: string, content: array<string, mixed>}> $messages Template messages
      */
     public function __construct(
         public string $name,
@@ -25,20 +25,25 @@ final readonly class PromptDefinition
      * Resolve the prompt by replacing {placeholder} tokens with argument values.
      *
      * @param array<string, string> $values
-     * @return list<array{role: string, content: array{type: string, text: string}}>
+     * @return list<array{role: string, content: array<string, mixed>}>
      */
     public function resolve(array $values = []): array
     {
         $resolved = [];
         foreach ($this->messages as $msg) {
-            $text = $msg['content']['text'] ?? '';
+            $content = $msg['content'];
             foreach ($values as $key => $value) {
-                $text = str_replace("{{$key}}", $value, $text);
+                if (($content['type'] ?? null) === 'text' && isset($content['text'])) {
+                    $content['text'] = str_replace("{{$key}}", $value, $content['text']);
+                } elseif (($content['type'] ?? null) === 'resource') {
+                    foreach (['uri', 'text'] as $field) {
+                        if (isset($content['resource'][$field])) {
+                            $content['resource'][$field] = str_replace("{{$key}}", $value, $content['resource'][$field]);
+                        }
+                    }
+                }
             }
-            $resolved[] = [
-                'role'    => $msg['role'],
-                'content' => ['type' => 'text', 'text' => $text],
-            ];
+            $resolved[] = ['role' => $msg['role'], 'content' => $content];
         }
         return $resolved;
     }
