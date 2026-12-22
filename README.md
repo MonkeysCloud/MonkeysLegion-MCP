@@ -206,6 +206,12 @@ $transport  = $provider->transport();  // stdio or http based on config
 
 Authenticated HTTP POST bodies are limited to 1 MiB by default. Set `http.max_request_bytes` to a positive integer to adjust the limit; oversized input receives HTTP `413` before JSON-RPC dispatch. Configure request size and time limits at your web server or proxy as well, because it may buffer the body before PHP sees it. Stdio is unaffected.
 
+#### Experimental SDK-backed HTTP (loopback fixture)
+
+Install `mcp/sdk ~0.10.0`, then construct `SdkHttpMiddleware` with your explicitly trusted registry, PSR-17 response and stream factories, and a deployment-provided bearer token. Mount it instead of the legacy `McpMiddleware` on the chosen path. Without a token, the middleware denies access. The SDK's default loopback Host allowlist remains enforced; use this adapter on a loopback-bound fixture only. The default body limit is 1 MiB (`maxBodyBytes`).
+
+The endpoint supports sessionless POST for the three tested protocol revisions. GET and DELETE return `405`; persistent streams, OAuth, scope checks, and browser cross-origin preflights are not implemented. This is not a production authorization configuration.
+
 ### 5. Resources & Templates
 
 ```php
