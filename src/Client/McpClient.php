@@ -186,21 +186,79 @@ final class McpClient
      */
     private function send(string $method, array $params = [], bool $preserveObjects = false): array
     {
+        $handlers = null;
         if ($this->protocolVersion === self::STATELESS_VERSION) {
+            $handlers = in_array($method, ['tools/call', 'prompts/get', 'resources/read'], true)
+                ? $this->config->inputHandlers : null;
             $params['_meta'] = [
                 'io.modelcontextprotocol/protocolVersion' => $this->protocolVersion,
                 'io.modelcontextprotocol/clientInfo' => self::CLIENT_INFO,
-                'io.modelcontextprotocol/clientCapabilities' => new \stdClass(),
+                'io.modelcontextprotocol/clientCapabilities' => $handlers?->capabilities() ?? new \stdClass(),
             ];
         }
-        $payload = [
-            'jsonrpc' => '2.0',
-            'id'      => bin2hex(random_bytes(8)),
-            'method'  => $method,
-            'params'  => $params !== [] ? (object) $params : new \stdClass(),
-        ];
+        $original = $params;
+        for ($round = 0; ; $round++) {
+            $result = $this->doRequest([
+                'jsonrpc' => '2.0',
+                'id'      => bin2hex(random_bytes(8)),
+                'method'  => $method,
+                'params'  => (object) $params,
+            ], $preserveObjects || $handlers !== null);
+            if ($handlers === null) {
+                return $result;
+            }
+            if (($result['resultType'] ?? null) !== 'input_required') {
+                // Keep the public associative-array API on completed calls.
+                return $preserveObjects ? $result : json_decode(json_encode($result, JSON_THROW_ON_ERROR), true, 512, JSON_THROW_ON_ERROR);
+            }
+            if ($round >= $handlers->maxRounds) {
+                throw new TransportException('MCP input round limit exceeded.');
+            }
+            $params = $original + $this->answerInputRequests($handlers, $result);
+        }
+    }
 
-        return $this->doRequest($payload, $preserveObjects);
+    /** @return array<string, mixed> */
+    private function answerInputRequests(InputHandlers $handlers, array $result): array
+    {
+        $retry = [];
+        if (array_key_exists('requestState', $result)) {
+            if (!is_string($result['requestState']) || $result['requestState'] === '') {
+                throw new TransportException('Invalid MCP input request state.');
+            }
+            $retry['requestState'] = $result['requestState'];
+        }
+        $requests = $result['inputRequests'] ?? new \stdClass();
+        if (!$requests instanceof \stdClass || count((array) $requests) > 16) {
+            throw new TransportException('Invalid MCP input request map.');
+        }
+        $callbacks = [];
+        foreach ($requests as $key => $request) {
+            if ($key === '' || !$request instanceof \stdClass || !is_string($request->method ?? null)
+                || !(($request->params ?? null) instanceof \stdClass)) {
+                throw new TransportException('Invalid MCP input request.');
+            }
+            $callback = $handlers->callback($request->method, $request->params);
+            if ($callback === null) {
+                throw new TransportException('MCP server requested an input capability the client did not enable.');
+            }
+            $callbacks[] = [$key, $callback, $request->params];
+        }
+        $responses = new \stdClass();
+        foreach ($callbacks as [$key, $callback, $params]) {
+            $answer = $callback($params);
+            if (!$answer instanceof \stdClass && (!is_array($answer) || ($answer !== [] && array_is_list($answer)))) {
+                throw new TransportException('MCP input callback must return a JSON object.');
+            }
+            $responses->{$key} = (object) $answer;
+        }
+        if ($callbacks !== []) {
+            $retry['inputResponses'] = $responses;
+        }
+        if ($retry === []) {
+            throw new TransportException('MCP input request included neither input nor state.');
+        }
+        return $retry;
     }
 
     /**
