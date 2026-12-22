@@ -210,9 +210,34 @@ Authenticated HTTP POST bodies are limited to 1 MiB by default. Set `http.max_re
 
 Install `mcp/sdk ~0.10.0`, then construct `SdkHttpMiddleware` with your explicitly trusted registry, PSR-17 response and stream factories, and a deployment-provided bearer token. Mount it instead of the legacy `McpMiddleware` on the chosen path. Without a token, the middleware denies access. The SDK's default loopback Host allowlist remains enforced; use this adapter on a loopback-bound fixture only. The default body limit is 1 MiB (`maxBodyBytes`).
 
-The endpoint supports sessionless POST for the three tested protocol revisions. GET and DELETE return `405`; persistent streams, OAuth, scope checks, and browser cross-origin preflights are not implemented. This is not a production authorization configuration.
+The fixture-token mode supports sessionless POST only. Use OAuth mode for a deployed resource server; never reuse the fixture credential or signing key.
 
-With Composer dev dependencies, Node.js 22+, npm and curl installed, run `bash tests/Interop/http-conformance.sh` to exercise the fixture with the official MCP conformance CLI `0.2.0`. It binds only to `127.0.0.1`, generates a one-run bearer token, and runs targeted scenarios across the three revisions: tool discovery and calls, typed tool errors, resource and template reads, and prompt discovery and retrieval. It also checks initialize and ping on the older revisions and missing-resource behavior on `2026-07-28`. Set `ML_MCP_FIXTURE_PORT` if port 18479 is in use. The harness removes the disposable server and results on exit. It does not run the full conformance suite or attest OAuth, persistent sessions, or production readiness.
+#### OAuth resource server, tool scopes, and session-bound SSE
+
+Install `mcp/sdk ~0.10.0` and, for JWT validation, `firebase/php-jwt ^7.0`. Supply the existing authorization server’s exact issuer and the public MCP endpoint as the expected token audience. The application supplies trusted signing keys, or configures the SDK's `JwtTokenValidator::fromIssuer()` with a PSR-6 cache and a bounded HTTP client. This middleware does not issue tokens or run an authorization server.
+
+```php
+$metadata = new \Mcp\Server\Transport\Http\OAuth\ProtectedResourceMetadata(
+    'https://mcp.example.com/mcp', ['https://login.example.com'], ['invoices:read'],
+);
+$validator = new \Mcp\Server\Transport\Http\OAuth\JwtTokenValidator(
+    'https://login.example.com', $metadata->getResource(), $trustedVerificationKeys,
+    algorithms: ['RS256'], tokenType: 'at+jwt',
+);
+$middleware = new \MonkeysLegion\Mcp\Middleware\SdkHttpMiddleware(
+    $registry, $responseFactory, $streamFactory,
+    oauth: new \MonkeysLegion\Mcp\Security\SdkOAuthResource($metadata, $validator),
+    audit: $logger,
+);
+```
+
+Register `#[McpTool(scopes: ['invoices:read'])]` or use the `scopes:` argument to `addTool()`. All listed scopes are required, and class-level requirements are inherited. Unauthorized tools are hidden from discovery and denied before execution; stdio and the legacy server cannot execute scoped tools. The resource metadata route is public, and OAuth challenges identify it. The optional logger records executed calls with a tool name, principal and argument digests, and outcome; it never includes bearer tokens or raw tool arguments. Restrict access to these logs: a digest of predictable input is not anonymization.
+
+Optionally pass `sessions: new SdkHttpSessions($store, $lock)` with a shared SDK session store and its matching lock. Keep file state outside the web root with restricted permissions; use shared state and locking for multiple replicas. Older clients can initialize, continue with `Mcp-Session-Id`, receive SSE progress during a POST, and terminate with DELETE. Tokens are validated on every request, and the SDK binds sessions to the issuer, subject and client. The `2026-07-28` revision remains stateless. A progress-enabled tool registered with `reportsProgress: true` receives a second callback argument `(float $progress, ?float $total = null, ?string $message = null)`. The HTTP runtime must stream the SDK response body without buffering or stringifying it before headers are sent. Standalone GET event streams, replay/resume, and browser preflights are not provided.
+
+Use HTTPS, enforce the canonical resource host at the ingress, and configure body, request-time and rate limits there. Do not attach app credentials to tool calls. Keep the endpoint registry explicitly trusted.
+
+With Composer dev dependencies, Node.js 22+, npm and curl installed, run `bash tests/Interop/http-conformance.sh` to exercise the fixture with the official MCP conformance CLI `0.2.0`. It binds only to `127.0.0.1`, generates a short-lived signed JWT and temporary session store, and runs targeted scenarios across the three revisions: tool discovery and calls, typed tool errors, resource and template reads, and prompt discovery and retrieval. It also checks initialize and ping on the older revisions and missing-resource behavior on `2026-07-28`. Set `ML_MCP_FIXTURE_PORT` if port 18479 is in use. The harness removes the disposable server and results on exit. It also exercises authenticated session creation/deletion and streamed tool progress on the older revisions. It does not run the full conformance suite, perform a real authorization-server login, or attest production readiness.
 
 ### 5. Resources & Templates
 

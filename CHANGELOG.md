@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+- Add opt-in official SDK adapters for stdio and Streamable HTTP.
+- Require authentication for the legacy HTTP entry points, enforce exact Origin allowlists, and limit JSON-RPC request bodies. Existing HTTP deployments must configure a token before upgrading.
+- Add SDK OAuth protected-resource discovery, scoped tool registration, and optional tool audit logging. Scoped tools are not exposed by legacy or stdio transports.
+- Add optional principal-bound sessions, DELETE teardown, and POST SSE progress for handshake-era clients. The modern protocol remains stateless.
+
 ## [1.0.0] — 2026-05-23
 
 ### Added

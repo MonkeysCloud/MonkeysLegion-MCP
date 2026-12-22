@@ -4,7 +4,7 @@ const endpoint = new URL(process.env.ML_MCP_FIXTURE_URL ?? '');
 const token = process.env.ML_MCP_FIXTURE_TOKEN ?? '';
 if (endpoint.protocol !== 'http:' || endpoint.hostname !== '127.0.0.1' || !endpoint.port
     || endpoint.pathname !== '/mcp' || endpoint.search || endpoint.hash || endpoint.username || endpoint.password
-    || !/^[a-f0-9]{64}$/.test(token)) {
+    || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)) {
     throw new Error('Expected a loopback fixture URL and disposable fixture token.');
 }
 

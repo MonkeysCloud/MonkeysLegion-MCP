@@ -80,12 +80,16 @@ final class McpServer
         string $description,
         array $inputSchema,
         callable $handler,
+        array $scopes = [],
+        bool $reportsProgress = false,
     ): self {
         $this->tools[$name] = new ToolDefinition(
             name: $name,
             description: $description,
             inputSchema: $inputSchema,
             handler: $handler,
+            scopes: $scopes,
+            reportsProgress: $reportsProgress,
         );
         $this->logger->debug("Registered MCP tool: {$name}");
         return $this;
