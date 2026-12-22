@@ -11,6 +11,7 @@ use Mcp\Schema\ResourceTemplate as SdkTemplate;
 use Mcp\Schema\Result\CallToolResult;
 use Mcp\Schema\Result\ReadResourceResult;
 use Mcp\Schema\Tool;
+use Mcp\Server\Authorization\AccessToken;
 use Mcp\Server\ClientGateway;
 use Mcp\Server\Handler\PromptHandlerInterface;
 use Mcp\Server\Handler\ResourceHandlerInterface;
@@ -21,11 +22,17 @@ use MonkeysLegion\Mcp\Prompt\PromptDefinition;
 use MonkeysLegion\Mcp\Resource\ResourceDefinition;
 use MonkeysLegion\Mcp\Server\McpServer;
 use MonkeysLegion\Mcp\Tool\ToolDefinition;
+use Psr\Log\LoggerInterface;
 
 /** @internal Maps an explicitly trusted application registry to a fresh SDK server. */
 final class SdkRegistryFactory
 {
-    public function create(McpServer $registry): Server
+    public function create(
+        McpServer $registry,
+        ?AccessToken $token = null,
+        ?SdkHttpSessions $sessions = null,
+        ?LoggerInterface $audit = null,
+    ): Server
     {
         if (!class_exists(Server::class) || !method_exists(\Mcp\Server\Builder::class, 'add')) {
             throw new LogicException('Install mcp/sdk ~0.10.0 to use the SDK adapters.');
@@ -33,13 +40,31 @@ final class SdkRegistryFactory
 
         $info = $registry->serverInfo();
         $builder = Server::builder()->setServerInfo($info->name, $info->version);
+        if ($sessions !== null) {
+            $builder->setSession($sessions->store)->setSessionLock($sessions->lock);
+        }
         foreach ($registry->tools() as $tool) {
-            $builder->add(Tool::fromArray($tool->toArray()), new class ($tool) implements ToolHandlerInterface {
-                public function __construct(private readonly ToolDefinition $tool) {}
+            if (array_diff($tool->scopes, $token?->getScopes() ?? []) !== []) {
+                continue;
+            }
+            $builder->add(Tool::fromArray($tool->toArray()), new class ($tool, $token, $audit) implements ToolHandlerInterface {
+                public function __construct(
+                    private readonly ToolDefinition $tool,
+                    private readonly ?AccessToken $token,
+                    private readonly ?LoggerInterface $audit,
+                ) {}
 
                 public function execute(array $arguments, ClientGateway $gateway): CallToolResult
                 {
-                    return CallToolResult::fromArray($this->tool->execute($arguments)->toArray());
+                    $result = $this->tool->execute($arguments, $gateway->progress(...));
+                    $output = $result->toArray();
+                    $this->audit?->info('mcp.tool.executed', [
+                        'tool' => $this->tool->name,
+                        'principal_hash' => $this->token === null ? null : hash('sha256', $this->token->getPrincipal()),
+                        'arguments_hash' => hash('sha256', json_encode($arguments, JSON_THROW_ON_ERROR)),
+                        'status' => ($output['isError'] ?? false) ? 'error' : 'success',
+                    ]);
+                    return CallToolResult::fromArray($output);
                 }
             });
         }

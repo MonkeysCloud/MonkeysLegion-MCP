@@ -36,7 +36,7 @@ final class AttributeScanner
 
             // Check for class-level #[McpTool] — all public methods become tools
             $classToolAttrs = $reflection->getAttributes(McpTool::class);
-            $isClassTool    = $classToolAttrs !== [];
+            $classTool = $classToolAttrs === [] ? null : $classToolAttrs[0]->newInstance();
 
             foreach ($reflection->getMethods(ReflectionMethod::IS_PUBLIC) as $method) {
                 // Skip constructor and magic methods
@@ -44,7 +44,7 @@ final class AttributeScanner
                     continue;
                 }
 
-                self::processToolAttribute($server, $method, $instance, $isClassTool);
+                self::processToolAttribute($server, $method, $instance, $classTool);
                 self::processResourceAttribute($server, $method, $instance);
                 self::processPromptAttribute($server, $method, $instance);
             }
@@ -98,13 +98,13 @@ final class AttributeScanner
         McpServer $server,
         ReflectionMethod $method,
         ?object $instance,
-        bool $isClassTool,
+        ?McpTool $classTool,
     ): void {
         $attrs = $method->getAttributes(McpTool::class);
         $hasTool = $attrs !== [];
 
         // If neither method-level nor class-level tool, skip
-        if (!$hasTool && !$isClassTool) {
+        if (!$hasTool && $classTool === null) {
             return;
         }
 
@@ -135,6 +135,7 @@ final class AttributeScanner
             description: $toolDesc,
             inputSchema: $schema,
             handler: $wrappedHandler,
+            scopes: array_values(array_unique(array_merge($classTool?->scopes ?? [], $attr?->scopes ?? []), SORT_REGULAR)),
         ));
     }
 

@@ -37,9 +37,8 @@ final readonly class HttpAccessPolicy
      */
     public function rejection(#[\SensitiveParameter] array $headers): ?JsonResponse
     {
-        $origins = self::headerValues($headers, 'Origin');
-        if ($origins !== [] && (count($origins) !== 1 || !in_array($origins[0], $this->allowedOrigins, true))) {
-            return new JsonResponse('{"error":"Origin not allowed"}', 403, ['Cache-Control' => 'no-store']);
+        if (($rejection = $this->originRejection($headers)) !== null) {
+            return $rejection;
         }
 
         $credentials = self::headerValues($headers, 'Authorization');
@@ -53,6 +52,14 @@ final readonly class HttpAccessPolicy
         }
 
         return null;
+    }
+
+    /** @param array<array-key, mixed> $headers */
+    public function originRejection(array $headers): ?JsonResponse
+    {
+        $origins = self::headerValues($headers, 'Origin');
+        return $origins !== [] && (count($origins) !== 1 || !in_array($origins[0], $this->allowedOrigins, true))
+            ? new JsonResponse('{"error":"Origin not allowed"}', 403, ['Cache-Control' => 'no-store']) : null;
     }
 
     /**

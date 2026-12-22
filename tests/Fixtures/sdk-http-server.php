@@ -2,11 +2,18 @@
 
 declare(strict_types=1);
 
+use Firebase\JWT\Key;
+use Mcp\Server\Session\FileSessionLock;
+use Mcp\Server\Session\FileSessionStore;
+use Mcp\Server\Transport\Http\OAuth\JwtTokenValidator;
+use Mcp\Server\Transport\Http\OAuth\ProtectedResourceMetadata;
 use MonkeysLegion\Mcp\Middleware\SdkHttpMiddleware;
 use MonkeysLegion\Mcp\Prompt\PromptDefinition;
 use MonkeysLegion\Mcp\Protocol\ServerInfo;
 use MonkeysLegion\Mcp\Resource\ResourceTemplate;
+use MonkeysLegion\Mcp\Security\SdkOAuthResource;
 use MonkeysLegion\Mcp\Server\McpServer;
+use MonkeysLegion\Mcp\Transport\SdkHttpSessions;
 use MonkeysLegion\Mcp\Tool\ToolResult;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Nyholm\Psr7\ServerRequest;
@@ -14,9 +21,11 @@ use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 
-$token = getenv('ML_MCP_FIXTURE_TOKEN');
-if (PHP_SAPI !== 'cli-server' || ($_SERVER['REMOTE_ADDR'] ?? '') !== '127.0.0.1'
-    || !is_string($token) || !preg_match('/\A[a-f0-9]{64}\z/', $token)) {
+$key = getenv('ML_MCP_FIXTURE_KEY');
+$state = getenv('ML_MCP_FIXTURE_SESSIONS');
+$port = (int) ($_SERVER['SERVER_PORT'] ?? 0);
+if (PHP_SAPI !== 'cli-server' || ($_SERVER['REMOTE_ADDR'] ?? '') !== '127.0.0.1' || $port < 1
+    || !is_string($key) || !preg_match('/\A[a-f0-9]{128}\z/', $key) || !is_string($state) || !is_dir($state)) {
     http_response_code(404);
     exit;
 }
@@ -24,7 +33,7 @@ if (PHP_SAPI !== 'cli-server' || ($_SERVER['REMOTE_ADDR'] ?? '') !== '127.0.0.1'
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 $registry = new McpServer(new ServerInfo('ml-http-conformance-fixture', '1.0.0'));
-$registry->addTool('test_simple_text', 'Return fixed text', ['type' => 'object'], static fn (): string => 'fixture');
+$registry->addTool('test_simple_text', 'Return fixed text', ['type' => 'object'], static fn (): string => 'fixture', scopes: ['fixture:read']);
 $registry->addTool('test_error_handling', 'Return a typed tool error', ['type' => 'object'], static fn (): ToolResult => ToolResult::error('fixture error'));
 $registry->addResource('static_text', 'test://static-text', 'This is the content of the static text resource.', 'text/plain');
 $registry->addResourceTemplate(new ResourceTemplate('test://template/{id}/data', 'fixture_data', 'application/json'),
@@ -38,10 +47,23 @@ $registry->addPrompt(new PromptDefinition('test_prompt_with_arguments', 'Interpo
 ], messages: [
     ['role' => 'user', 'content' => ['type' => 'text', 'text' => "Prompt with arguments: arg1='{arg1}', arg2='{arg2}'"]],
 ]));
+$registry->addTool('test_tool_with_progress', 'Report deterministic progress', ['type' => 'object'],
+    static function (array $args, callable $progress): string {
+        foreach ([0, 50, 100] as $value) {
+            $progress($value, 100);
+        }
+        return 'fixture complete';
+    }, scopes: ['fixture:read'], reportsProgress: true);
 $factory = new Psr17Factory();
-$middleware = new SdkHttpMiddleware($registry, $factory, $factory, $token);
+$origin = 'http://127.0.0.1:' . $port;
+$resource = $origin . '/mcp';
+$issuer = $origin . '/issuer';
+$validator = new JwtTokenValidator($issuer, $resource, ['fixture' => new Key(hex2bin($key), 'HS512')], ['HS512']);
+$oauth = new SdkOAuthResource(new ProtectedResourceMetadata($resource, [$issuer], ['fixture:read']), $validator);
+$middleware = new SdkHttpMiddleware($registry, $factory, $factory, oauth: $oauth,
+    sessions: new SdkHttpSessions(new FileSessionStore($state, 120), new FileSessionLock($state, 1)));
 $headers = getallheaders();
-$request = new ServerRequest($_SERVER['REQUEST_METHOD'], 'http://127.0.0.1' . $_SERVER['REQUEST_URI'],
+$request = new ServerRequest($_SERVER['REQUEST_METHOD'], $origin . $_SERVER['REQUEST_URI'],
     $headers, $factory->createStreamFromFile('php://input'));
 $response = $middleware->process($request, new readonly class ($factory) implements RequestHandlerInterface {
     public function __construct(private Psr17Factory $factory) {}

@@ -8,13 +8,23 @@ cleanup() {
     rm -rf "$work"
 }
 trap cleanup EXIT
-export ML_MCP_FIXTURE_TOKEN=$(php -r 'echo bin2hex(random_bytes(32));')
+# Install the pinned CLI before any fixture secrets exist.
+cli=$(env -u ML_MCP_FIXTURE_TOKEN -u ML_MCP_FIXTURE_KEY npm exec --yes --package=@modelcontextprotocol/conformance@0.2.0 -- which conformance)
+key=$(php -r 'echo bin2hex(random_bytes(64));')
 port=${ML_MCP_FIXTURE_PORT:-18479}
 [[ $port =~ ^[1-9][0-9]{0,4}$ ]] && (( port <= 65535 )) || { echo 'Invalid fixture port' >&2; exit 1; }
 export ML_MCP_FIXTURE_URL="http://127.0.0.1:$port/mcp"
-mkdir "$work/public"
-php -S "127.0.0.1:$port" -t "$work/public" "$PWD/tests/Fixtures/sdk-http-server.php" >"$work/server.log" 2>&1 &
+mkdir -m 700 "$work/public" "$work/sessions"
+ML_MCP_FIXTURE_TOKEN=$(ML_MCP_FIXTURE_KEY="$key" php -r '
+require "vendor/autoload.php";
+$resource = getenv("ML_MCP_FIXTURE_URL");
+echo Firebase\JWT\JWT::encode(["iss" => dirname($resource) . "/issuer", "aud" => $resource,
+    "sub" => "fixture-run", "client_id" => "conformance", "scope" => "fixture:read", "exp" => time() + 300],
+    hex2bin(getenv("ML_MCP_FIXTURE_KEY")), "HS512", "fixture");')
+ML_MCP_FIXTURE_KEY="$key" ML_MCP_FIXTURE_SESSIONS="$work/sessions" php -S "127.0.0.1:$port" -t "$work/public" "$PWD/tests/Fixtures/sdk-http-server.php" >"$work/server.log" 2>&1 &
 server=$!
+unset key
+export ML_MCP_FIXTURE_TOKEN
 ready=''
 for attempt in {1..30}; do
     kill -0 "$server" 2>/dev/null || { cat "$work/server.log" >&2; exit 1; }
@@ -28,15 +38,13 @@ status=$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' --max-time 2 \
     -H "Authorization: Bearer $ML_MCP_FIXTURE_TOKEN" "$ML_MCP_FIXTURE_URL")
 [[ $status == 405 ]] || { echo "Unexpected authenticated GET status: $status" >&2; exit 1; }
 
-# Install and run the pinned CLI without exposing the credential to npm itself.
-cli=$(env -u ML_MCP_FIXTURE_TOKEN npm exec --yes --package=@modelcontextprotocol/conformance@0.2.0 -- which conformance)
 for revision in 2025-06-18 2025-11-25 2026-07-28; do
     scenarios=(tools-list tools-call-simple-text tools-call-error resources-list resources-read-text
         resources-templates-read prompts-list prompts-get-simple prompts-get-with-args)
     if [[ $revision == 2026-07-28 ]]; then
         scenarios+=(sep-2164-resource-not-found)
     else
-        scenarios+=(server-initialize ping)
+        scenarios+=(server-initialize ping server-session-lifecycle tools-call-with-progress)
     fi
     for scenario in "${scenarios[@]}"; do
         result="$work/$revision/$scenario"
