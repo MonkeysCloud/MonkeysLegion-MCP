@@ -102,6 +102,7 @@ $registry->addPrompt(new PromptDefinition('test_prompt_with_embedded_resource', 
     ['role' => 'user', 'content' => ['type' => 'text', 'text' => 'Please process the embedded resource above.']],
 ]));
 $gateway = getenv('ML_MCP_FIXTURE_GATEWAY') === '1';
+(require __DIR__ . '/input-roundtrip-tools.php')($registry);
 if ($gateway) {
     (require __DIR__ . '/gateway-tools.php')($registry);
 }
@@ -113,7 +114,7 @@ $validator = new JwtTokenValidator($issuer, $resource, ['fixture' => new Key(hex
 $oauth = new SdkOAuthResource(new ProtectedResourceMetadata($resource, [$issuer], ['fixture:read']), $validator);
 $middleware = new SdkHttpMiddleware($registry, $factory, $factory, oauth: $oauth,
     sessions: $gateway ? null : new SdkHttpSessions(new FileSessionStore($state, 120), new FileSessionLock($state, 1)),
-    requestStateKey: $gateway ? hash_hmac('sha256', 'fixture request state', hex2bin($key), true) : null);
+    requestStateKey: hash_hmac('sha256', 'fixture request state', hex2bin($key), true));
 $headers = getallheaders();
 $request = new ServerRequest($_SERVER['REQUEST_METHOD'], $origin . $_SERVER['REQUEST_URI'],
     $headers, $factory->createStreamFromFile('php://input'));

@@ -3,6 +3,10 @@ declare(strict_types=1);
 
 namespace MonkeysLegion\Mcp\Prompt;
 
+use Closure;
+use Mcp\Schema\Result\InputRequiredResult;
+use Mcp\Server\ClientGateway;
+
 /**
  * Definition of an MCP prompt — a reusable template with argument placeholders.
  */
@@ -19,6 +23,8 @@ final readonly class PromptDefinition
         public string $description,
         public array $arguments = [],
         public array $messages = [],
+        /** @var (Closure(array<string, string>, ClientGateway): (array|InputRequiredResult))|null */
+        public ?Closure $gatewayHandler = null,
     ) {}
 
     /**
@@ -46,6 +52,15 @@ final readonly class PromptDefinition
             $resolved[] = ['role' => $msg['role'], 'content' => $content];
         }
         return $resolved;
+    }
+
+    /** @internal Invoked only on the SDK gateway path. */
+    public function resolveWithGateway(array $arguments, ClientGateway $gateway): array|InputRequiredResult
+    {
+        if ($this->gatewayHandler === null) {
+            return $this->resolve($arguments);
+        }
+        return ($this->gatewayHandler)($arguments, $gateway);
     }
 
     /**

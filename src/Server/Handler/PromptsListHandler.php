@@ -21,7 +21,7 @@ final class PromptsListHandler implements HandlerInterface
     {
         $prompts = array_map(
             fn($prompt) => $prompt->toArray(),
-            array_values($server->prompts()),
+            array_values(array_filter($server->prompts(), static fn ($prompt) => $prompt->gatewayHandler === null)),
         );
 
         return Response::success($id, ['prompts' => $prompts]);

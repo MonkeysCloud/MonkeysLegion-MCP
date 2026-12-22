@@ -74,7 +74,14 @@ for revision in 2025-06-18 2025-11-25 2026-07-28; do
         scenarios+=(json-schema-2020-12)
     fi
     if [[ $revision == 2026-07-28 ]]; then
-        scenarios+=(sep-2164-resource-not-found)
+        scenarios+=(sep-2164-resource-not-found input-required-result-basic-elicitation
+            input-required-result-basic-sampling input-required-result-basic-list-roots
+            input-required-result-multiple-input-requests input-required-result-result-type
+            input-required-result-capability-check input-required-result-request-state
+            input-required-result-multi-round input-required-result-tampered-state
+            input-required-result-non-tool-request input-required-result-missing-input-response
+            input-required-result-unsupported-methods input-required-result-ignore-extra-params
+            input-required-result-validate-input)
     else
         scenarios+=(server-initialize ping server-session-lifecycle tools-call-with-progress)
     fi
