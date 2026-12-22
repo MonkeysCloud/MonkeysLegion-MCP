@@ -23,6 +23,12 @@ echo Firebase\JWT\JWT::encode(["iss" => dirname($resource) . "/issuer", "aud" =>
     hex2bin(getenv("ML_MCP_FIXTURE_KEY")), "HS512", "fixture");')
 ML_MCP_FIXTURE_KEY="$key" ML_MCP_FIXTURE_SESSIONS="$work/sessions" php -S "127.0.0.1:$port" -t "$work/public" "$PWD/tests/Fixtures/sdk-http-server.php" >"$work/server.log" 2>&1 &
 server=$!
+limited_token=$(ML_MCP_FIXTURE_KEY="$key" php -r '
+require "vendor/autoload.php";
+$resource = getenv("ML_MCP_FIXTURE_URL");
+echo Firebase\JWT\JWT::encode(["iss" => dirname($resource) . "/issuer", "aud" => $resource,
+    "sub" => "fixture-run", "client_id" => "conformance", "scope" => "other:read", "exp" => time() + 300],
+    hex2bin(getenv("ML_MCP_FIXTURE_KEY")), "HS512", "fixture");')
 unset key
 export ML_MCP_FIXTURE_TOKEN
 ready=''
@@ -37,6 +43,13 @@ done
 status=$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' --max-time 2 \
     -H "Authorization: Bearer $ML_MCP_FIXTURE_TOKEN" "$ML_MCP_FIXTURE_URL")
 [[ $status == 405 ]] || { echo "Unexpected authenticated GET status: $status" >&2; exit 1; }
+status=$(curl --noproxy '*' -s -o /dev/null -D "$work/challenge" -w '%{http_code}' --max-time 2 \
+    -H "Authorization: Bearer $limited_token" -H 'Content-Type: application/json' \
+    -H 'Accept: application/json, text/event-stream' \
+    -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"test_simple_text"}}' "$ML_MCP_FIXTURE_URL")
+unset limited_token
+[[ $status == 403 ]] && grep -qi '^WWW-Authenticate: .*error="insufficient_scope"' "$work/challenge" \
+    || { echo "Unexpected missing-scope challenge (HTTP $status)" >&2; exit 1; }
 
 for revision in 2025-06-18 2025-11-25 2026-07-28; do
     scenarios=(tools-list tools-call-simple-text tools-call-error resources-list resources-read-text
