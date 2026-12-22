@@ -16,6 +16,6 @@ final class SdkStdioAdapter
         if (PHP_SAPI !== 'cli') {
             throw new LogicException('The SDK stdio adapter requires PHP CLI.');
         }
-        (new SdkRegistryFactory())->create($registry)->run(new SdkStdioTransport());
+        (new SdkRegistryFactory())->create($registry, allowGatewayTools: true)->run(new SdkStdioTransport());
     }
 }

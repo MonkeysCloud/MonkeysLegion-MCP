@@ -43,7 +43,11 @@ final readonly class SdkHttpMiddleware implements MiddlewareInterface
         private ?SdkOAuthResource $oauth = null,
         private ?SdkHttpSessions $sessions = null,
         private ?LoggerInterface $audit = null,
+        #[\SensitiveParameter] private ?string $requestStateKey = null,
     ) {
+        if ($requestStateKey !== null && ($oauth === null || strlen($requestStateKey) < 32)) {
+            throw new InvalidArgumentException('MCP request state requires OAuth and a signing key of at least 32 bytes.');
+        }
         if ($oauth !== null && $bearerToken !== null) {
             throw new InvalidArgumentException('Choose OAuth or the loopback fixture token, not both.');
         }
@@ -137,8 +141,11 @@ final readonly class SdkHttpMiddleware implements MiddlewareInterface
                 : [(string) parse_url($this->oauth->metadata->getResource(), PHP_URL_HOST)])],
             maxBodyBytes: $this->maxBodyBytes,
         );
-        return (new SdkRegistryFactory())->create($this->registry, $token, $this->sessions, $this->audit)
-            ->run($transport)->withHeader('Cache-Control', 'no-store');
+        return (new SdkRegistryFactory())->create(
+            $this->registry, $token, $this->sessions, $this->audit,
+            allowGatewayTools: $this->sessions !== null || $this->requestStateKey !== null,
+            requestStateKey: $this->requestStateKey,
+        )->run($transport)->withHeader('Cache-Control', 'no-store');
     }
 
     private function methodNotAllowed(): ResponseInterface

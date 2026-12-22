@@ -53,4 +53,7 @@ AttributeScanner::scan($registry, [new class ('welcome') {
 }]);
 $registry->addResourceTemplate(new ResourceTemplate('fixture://items/{id}', 'items', 'application/json'),
     static fn (array $params): array => ['id' => $params['id']]);
+if (($argv[1] ?? '') === '--gateway') {
+    (require __DIR__ . '/gateway-tools.php')($registry);
+}
 (new SdkStdioAdapter())->run($registry);

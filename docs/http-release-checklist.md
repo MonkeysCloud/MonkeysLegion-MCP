@@ -19,6 +19,14 @@ The expanded targeted suite passes 59 scenarios / 139 checks, including JSON Sch
 
 Run `bash tests/Interop/client-conformance.sh` for the official `tools_call` scenario against `McpClient` on `2025-06-18`, `2025-11-25`, and `2026-07-28`. The runner also tests JSON Schema 2020-12 preservation on `2025-11-25` and `2026-07-28` and verifies that the client does not fetch a network `$ref` on `2026-07-28`. The PHP client keeps associative arrays by default; use `listTools(preserveSchemaObjects: true)` to keep nested JSON objects as `stdClass` when re-encoding a tool schema. This coverage does not include the client OAuth suites, streaming notifications, session recovery, or full frozen client requirements.
 
+## Opt-in interactive tools
+
+Register a trusted callback with `McpServer::addGatewayTool($name, $description, $schema, $handler, scopes: [...])`. The callback receives `(array $arguments, Mcp\Server\ClientGateway $client)` and returns a normal tool value or `ToolResult`. Use the gateway for progress and check the client's advertised capabilities before making requests. The legacy adapter hides these tools; SDK stdio enables them. In SDK HTTP, they are visible only with OAuth-backed sessions or an OAuth request-state signing key, and existing per-tool scopes still apply.
+
+With handshake-era stdio, the loopback fixture verifies sampling, roots, and form elicitation. For `2026-07-28`, the SDK can replay `ClientGateway::elicit()` across HTTP requests. Set `requestStateKey` to a dedicated secret of at least 32 random bytes shared by all instances serving the endpoint. Minted values expire and are bound to the subject and originating request. Signing neither encrypts the state nor makes it single-use; use only non-sensitive inputs, treat all answers as untrusted, and keep code before the last ask free of side effects because the callback runs again on retry. Do not treat client-supplied answers as authorization.
+
+The release tests exercise two sequential form asks, decline, missing capability and scope, and rejection of wrong-subject, changed-argument and invalid state. They do not attest to concurrent handshake-era HTTP interactions, modern sampling/roots continuations, or a hosted OAuth authorization flow.
+
 ## Coordinated publication
 
 1. Obtain the maintainer's approval of the reviewed commit, target version, disclosure plan, and exact publication window. Confirm the public default branch and upstream SDK versions still match what was reviewed. Resolve differences privately and rerun checks if needed.
