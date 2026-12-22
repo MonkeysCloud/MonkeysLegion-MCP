@@ -46,6 +46,22 @@ final class StreamableHttpTransportTest extends TestCase
         $this->assertSame([], json_decode($response, true, flags: JSON_THROW_ON_ERROR)['result']);
     }
 
+    public function testDirectPostEnforcesBodyLimitWithExplicitHeaders(): void
+    {
+        $transport = new StreamableHttpTransport(
+            accessPolicy: new HttpAccessPolicy('test-token'),
+            bodyLimit: new \MonkeysLegion\Mcp\Security\HttpRequestBodyLimit(strlen(self::PING)),
+        );
+        $headers = ['Authorization' => 'Bearer test-token'];
+        self::assertSame(1, json_decode($transport->handlePost($this->server(), self::PING, $headers), true)['id']);
+        try {
+            $transport->handlePost($this->server(), self::PING . ' ', $headers);
+            self::fail('Expected HTTP 413');
+        } catch (HttpAccessDeniedException $error) {
+            self::assertSame(413, $error->response->getStatusCode());
+        }
+    }
+
     #[RunInSeparateProcess]
     #[DataProvider('sapiRequests')]
     public function testSapiPathsEnforceAccessPolicy(string $entryPoint, string $method, array $headers, int $status): void

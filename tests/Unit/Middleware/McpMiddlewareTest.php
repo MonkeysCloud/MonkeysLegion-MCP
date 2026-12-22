@@ -125,6 +125,21 @@ final class McpMiddlewareTest extends TestCase
         $this->assertSame('hello', $body['result']['content'][0]['text']);
     }
 
+    public function testConfiguredLimitAcceptsExactSizeAndRejectsOneExtraByte(): void
+    {
+        $ping = '{"jsonrpc":"2.0","id":1,"method":"ping"}';
+        $provider = new \MonkeysLegion\Mcp\Provider\McpProvider([
+            'http' => ['bearer_token' => self::TOKEN, 'max_request_bytes' => strlen($ping)],
+        ]);
+        $middleware = $provider->middleware();
+        $handler = new FakeHandler();
+        self::assertSame(200, $middleware->process($this->authenticatedRequest('POST', '/mcp', $ping), $handler)->getStatusCode());
+        $rejected = $middleware->process($this->authenticatedRequest('POST', '/mcp', $ping . ' '), $handler);
+        self::assertSame(413, $rejected->getStatusCode());
+        self::assertSame('no-store', $rejected->getHeaderLine('Cache-Control'));
+        self::assertFalse($handler->wasCalled);
+    }
+
     public function testPostEmptyBody(): void
     {
         $request  = $this->authenticatedRequest('POST', '/mcp', '');

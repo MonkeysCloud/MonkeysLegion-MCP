@@ -8,6 +8,7 @@ use MonkeysLegion\Mcp\Discovery\AttributeScanner;
 use MonkeysLegion\Mcp\Middleware\McpMiddleware;
 use MonkeysLegion\Mcp\Protocol\ServerInfo;
 use MonkeysLegion\Mcp\Security\HttpAccessPolicy;
+use MonkeysLegion\Mcp\Security\HttpRequestBodyLimit;
 use MonkeysLegion\Mcp\Server\McpServer;
 use MonkeysLegion\Mcp\Transport\StdioTransport;
 use MonkeysLegion\Mcp\Transport\StreamableHttpTransport;
@@ -88,7 +89,7 @@ final class McpProvider
         $driver = (string) ($this->config['transport'] ?? 'stdio');
 
         $this->transport = match ($driver) {
-            'streamable-http', 'http' => new StreamableHttpTransport($this->logger, $this->httpAccessPolicy()),
+            'streamable-http', 'http' => new StreamableHttpTransport($this->logger, $this->httpAccessPolicy(), $this->httpBodyLimit()),
             default                   => new StdioTransport(logger: $this->logger),
         };
 
@@ -110,6 +111,7 @@ final class McpProvider
             server: $this->server(),
             endpoint: $endpoint,
             accessPolicy: $this->httpAccessPolicy(),
+            bodyLimit: $this->httpBodyLimit(),
         );
 
         return $this->middleware;
@@ -126,6 +128,15 @@ final class McpProvider
     }
 
     // ── Internal ─────────────────────────────────────────────
+
+    private function httpBodyLimit(): HttpRequestBodyLimit
+    {
+        $limit = $this->config['http']['max_request_bytes'] ?? 1_048_576;
+        if (!is_int($limit)) {
+            throw new InvalidArgumentException('MCP HTTP max_request_bytes must be an integer.');
+        }
+        return new HttpRequestBodyLimit($limit);
+    }
 
     private function httpAccessPolicy(): HttpAccessPolicy
     {

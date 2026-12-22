@@ -5,6 +5,8 @@ namespace MonkeysLegion\Mcp\Transport;
 
 use MonkeysLegion\Mcp\Exceptions\HttpAccessDeniedException;
 use MonkeysLegion\Mcp\Security\HttpAccessPolicy;
+use MonkeysLegion\Mcp\Security\HttpRequestBodyLimit;
+use MonkeysLegion\Mcp\Support\JsonResponse;
 use MonkeysLegion\Mcp\Server\McpServer;
 use Psr\Http\Message\ResponseInterface;
 
@@ -22,6 +24,7 @@ final class StreamableHttpTransport implements TransportInterface
     public function __construct(
         private readonly LoggerInterface $logger = new NullLogger(),
         private readonly HttpAccessPolicy $accessPolicy = new HttpAccessPolicy(),
+        private readonly HttpRequestBodyLimit $bodyLimit = new HttpRequestBodyLimit(),
     ) {}
 
     /**
@@ -90,8 +93,14 @@ final class StreamableHttpTransport implements TransportInterface
             return $this->emitRejection($rejection);
         }
 
-        $body = $body ?? file_get_contents('php://input');
-        if ($body === false || $body === '') {
+        $body = $this->bodyLimit->fromSapi($body);
+        if ($body instanceof JsonResponse) {
+            if (!$emit) {
+                throw new HttpAccessDeniedException($body);
+            }
+            return $this->emitRejection($body);
+        }
+        if ($body === '') {
             $response = json_encode(['jsonrpc' => '2.0', 'id' => null, 'error' => [
                 'code' => -32700, 'message' => 'Empty request body',
             ]]);

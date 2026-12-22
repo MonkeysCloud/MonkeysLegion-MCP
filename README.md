@@ -204,6 +204,8 @@ $server     = $provider->server();     // Singleton, pre-scanned
 $transport  = $provider->transport();  // stdio or http based on config
 ```
 
+Authenticated HTTP POST bodies are limited to 1 MiB by default. Set `http.max_request_bytes` to a positive integer to adjust the limit; oversized input receives HTTP `413` before JSON-RPC dispatch. Configure request size and time limits at your web server or proxy as well, because it may buffer the body before PHP sees it. Stdio is unaffected.
+
 ### 5. Resources & Templates
 
 ```php
@@ -284,6 +286,7 @@ mcp:
   http:
     # Set bearer_token from a deployment secret in the provider config.
     allowed_origins: []
+    max_request_bytes: 1048576
 
   scan:
     directories:
