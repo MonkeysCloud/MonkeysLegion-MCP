@@ -8,7 +8,9 @@ use LogicException;
 use Mcp\Schema\Prompt;
 use Mcp\Schema\ResourceDefinition as SdkResource;
 use Mcp\Schema\ResourceTemplate as SdkTemplate;
+use Mcp\Schema\Request\CallToolRequest;
 use Mcp\Schema\Result\CallToolResult;
+use Mcp\Schema\Result\InputRequiredResult;
 use Mcp\Schema\Result\ReadResourceResult;
 use Mcp\Schema\Tool;
 use Mcp\Server\Authorization\AccessToken;
@@ -17,6 +19,7 @@ use Mcp\Server\Handler\PromptHandlerInterface;
 use Mcp\Server\Handler\ResourceHandlerInterface;
 use Mcp\Server\Handler\ResourceTemplateHandlerInterface;
 use Mcp\Server\Handler\ToolHandlerInterface;
+use Mcp\Server\RequestContext;
 use Mcp\Server\Server;
 use Mcp\Server\Stateless\OriginatingRequestBinder;
 use MonkeysLegion\Mcp\Prompt\PromptDefinition;
@@ -54,6 +57,21 @@ final class SdkRegistryFactory
                 || array_diff($tool->scopes, $token?->getScopes() ?? []) !== []) {
                 continue;
             }
+            if ($tool->usesClientGateway) {
+                $builder->addTool(
+                    static function (RequestContext $context) use ($tool, $token, $audit): CallToolResult|InputRequiredResult {
+                        $request = $context->getRequest();
+                        if (!$request instanceof CallToolRequest) {
+                            throw new LogicException('Expected an MCP tool call.');
+                        }
+                        $result = $tool->executeWithGateway($request->arguments, $context);
+                        return $result instanceof InputRequiredResult ? $result
+                            : self::completeTool($tool, $request->arguments, $result, $token, $audit);
+                    },
+                    name: $tool->name, description: $tool->description, inputSchema: $tool->inputSchema,
+                );
+                continue;
+            }
             $builder->add(Tool::fromArray($tool->toArray()), new class ($tool, $token, $audit) implements ToolHandlerInterface {
                 public function __construct(
                     private readonly ToolDefinition $tool,
@@ -63,9 +81,7 @@ final class SdkRegistryFactory
 
                 public function execute(array $arguments, ClientGateway $gateway): CallToolResult
                 {
-                    $result = $this->tool->usesClientGateway
-                        ? $this->tool->executeWithGateway($arguments, $gateway)
-                        : $this->tool->execute($arguments, $gateway->progress(...));
+                    $result = $this->tool->execute($arguments, $gateway->progress(...));
                     $output = $result->toArray();
                     $this->audit?->info('mcp.tool.executed', [
                         'tool' => $this->tool->name,
@@ -103,15 +119,35 @@ final class SdkRegistryFactory
             });
         }
         foreach ($registry->prompts() as $prompt) {
+            if (!$allowGatewayTools && $prompt->gatewayHandler !== null) {
+                continue;
+            }
             $builder->add(Prompt::fromArray($prompt->toArray()), new class ($prompt) implements PromptHandlerInterface {
                 public function __construct(private readonly PromptDefinition $prompt) {}
 
-                public function get(array $arguments, ClientGateway $gateway): array
+                public function get(array $arguments, ClientGateway $gateway): array|InputRequiredResult
                 {
-                    return $this->prompt->resolve($arguments);
+                    return $this->prompt->resolveWithGateway($arguments, $gateway);
                 }
             });
         }
         return $builder->build();
+    }
+
+    private static function completeTool(
+        ToolDefinition $tool,
+        array $arguments,
+        \MonkeysLegion\Mcp\Tool\ToolResult $result,
+        ?AccessToken $token,
+        ?LoggerInterface $audit,
+    ): CallToolResult {
+        $output = $result->toArray();
+        $audit?->info('mcp.tool.executed', [
+            'tool' => $tool->name,
+            'principal_hash' => $token === null ? null : hash('sha256', $token->getPrincipal()),
+            'arguments_hash' => hash('sha256', json_encode($arguments, JSON_THROW_ON_ERROR)),
+            'status' => ($output['isError'] ?? false) ? 'error' : 'success',
+        ]);
+        return CallToolResult::fromArray($output);
     }
 }

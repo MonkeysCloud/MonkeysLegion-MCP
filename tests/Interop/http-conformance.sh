@@ -4,9 +4,12 @@ cd "$(dirname "$0")/../.."
 mode=${1:-targeted}
 [[ $# -le 1 && ( $mode == targeted || $mode == requirements ) ]] || { echo 'Usage: http-conformance.sh [targeted|requirements]' >&2; exit 2; }
 work=$(mktemp -d)
+# Optionally keep the CLI's JSON reports for triage. Credentials and server
+# logs stay in the temporary directory and are always removed.
+reports=${ML_MCP_CONFORMANCE_REPORT_DIR:-$work/reports}
 server=''
 cleanup() {
-    if [[ -n $server ]]; then kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true; fi
+    if [[ -n $server ]]; then kill -- "-$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true; fi
     rm -rf "$work"
 }
 trap cleanup EXIT
@@ -23,7 +26,11 @@ $resource = getenv("ML_MCP_FIXTURE_URL");
 echo Firebase\JWT\JWT::encode(["iss" => dirname($resource) . "/issuer", "aud" => $resource,
     "sub" => "fixture-run", "client_id" => "conformance", "scope" => "fixture:read", "exp" => time() + 300],
     hex2bin(getenv("ML_MCP_FIXTURE_KEY")), "HS512", "fixture");')
-ML_MCP_FIXTURE_KEY="$key" ML_MCP_FIXTURE_SESSIONS="$work/sessions" php -S "127.0.0.1:$port" -t "$work/public" "$PWD/tests/Fixtures/sdk-http-server.php" >"$work/server.log" 2>&1 &
+# The handshake client answers a server request on a second POST while the
+# originating SSE response is open. Keep the development-server workers in
+# their own process group so cleanup stops all of them.
+set -m
+PHP_CLI_SERVER_WORKERS=4 ML_MCP_FIXTURE_KEY="$key" ML_MCP_FIXTURE_SESSIONS="$work/sessions" php -S "127.0.0.1:$port" -t "$work/public" "$PWD/tests/Fixtures/sdk-http-server.php" >"$work/server.log" 2>&1 &
 server=$!
 limited_token=$(ML_MCP_FIXTURE_KEY="$key" php -r '
 require "vendor/autoload.php";
@@ -41,6 +48,9 @@ for attempt in {1..30}; do
     sleep .1
 done
 [[ $ready == yes ]] || { cat "$work/server.log" >&2; exit 1; }
+mkdir -p "$reports"
+reports=$(mktemp -d "$reports/run.XXXXXXXX")
+if [[ -n ${ML_MCP_CONFORMANCE_REPORT_DIR:-} ]]; then printf 'Conformance reports: %s\n' "$reports"; fi
 # Confirm that the installed middleware is reachable with our per-run credential.
 status=$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' --max-time 2 \
     -H "Authorization: Bearer $ML_MCP_FIXTURE_TOKEN" "$ML_MCP_FIXTURE_URL")
@@ -60,7 +70,7 @@ if [[ $mode == requirements ]]; then
     for revision in 2025-11-25 2026-07-28; do
         node --import "$PWD/tests/Interop/http-fixture-auth.mjs" "$cli" server \
             --url "$ML_MCP_FIXTURE_URL" --requirements "$revision" \
-            --timeout 3000 --output-dir "$work/$revision" || status=1
+            --timeout 3000 --output-dir "$reports/$revision" || status=1
     done
     exit "$status"
 fi
@@ -74,12 +84,25 @@ for revision in 2025-06-18 2025-11-25 2026-07-28; do
         scenarios+=(json-schema-2020-12)
     fi
     if [[ $revision == 2026-07-28 ]]; then
-        scenarios+=(sep-2164-resource-not-found)
+        scenarios+=(sep-2164-resource-not-found input-required-result-basic-elicitation
+            input-required-result-basic-sampling input-required-result-basic-list-roots
+            input-required-result-multiple-input-requests input-required-result-result-type
+            input-required-result-capability-check input-required-result-request-state
+            input-required-result-multi-round input-required-result-tampered-state
+            input-required-result-non-tool-request input-required-result-missing-input-response
+            input-required-result-unsupported-methods input-required-result-ignore-extra-params
+            input-required-result-validate-input server-stateless
+            http-header-validation http-custom-header-server-validation)
     else
-        scenarios+=(server-initialize ping server-session-lifecycle tools-call-with-progress)
+        scenarios+=(server-initialize ping server-session-lifecycle tools-call-with-progress
+            tools-call-with-logging tools-call-sampling tools-call-elicitation
+            resources-subscribe resources-unsubscribe)
+        if [[ $revision == 2025-11-25 ]]; then
+            scenarios+=(elicitation-sep1034-defaults elicitation-sep1330-enums)
+        fi
     fi
     for scenario in "${scenarios[@]}"; do
-        result="$work/$revision/$scenario"
+        result="$reports/$revision/$scenario"
         mkdir -p "$result"
         node --import "$PWD/tests/Interop/http-fixture-auth.mjs" "$cli" server \
             --url "$ML_MCP_FIXTURE_URL" --spec-version "$revision" --scenario "$scenario" \

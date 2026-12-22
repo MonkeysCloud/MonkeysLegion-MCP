@@ -151,6 +151,16 @@ final class McpServerIntegrationTest extends TestCase
         $this->assertFalse($called);
     }
 
+    public function testLegacyRegistryDoesNotExposeOrResolveGatewayPrompts(): void
+    {
+        $this->server->addPrompt(new PromptDefinition('interactive_prompt', 'Needs a gateway',
+            gatewayHandler: static fn () => throw new \LogicException('Unexpected gateway invocation.')));
+        $list = $this->server->handle($this->request(2, 'prompts/list'));
+        $this->assertNotContains('interactive_prompt', array_column($list['result']['prompts'], 'name'));
+        $result = $this->server->handle($this->request(3, 'prompts/get', ['name' => 'interactive_prompt']));
+        $this->assertSame(-32602, $result['error']['code']);
+    }
+
     public function testToolsCallSuccess(): void
     {
         $result = $this->server->handle($this->request(3, 'tools/call', [

@@ -31,7 +31,7 @@ final class PromptsGetHandler implements HandlerInterface
         }
 
         $prompts = $server->prompts();
-        if (!isset($prompts[$name])) {
+        if (!isset($prompts[$name]) || $prompts[$name]->gatewayHandler !== null) {
             return Response::invalidParams($id, "Prompt not found: {$name}");
         }
 

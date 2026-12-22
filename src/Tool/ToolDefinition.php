@@ -3,7 +3,8 @@ declare(strict_types=1);
 
 namespace MonkeysLegion\Mcp\Tool;
 
-use Mcp\Server\ClientGateway;
+use Mcp\Schema\Result\InputRequiredResult;
+use Mcp\Server\RequestContext;
 
 /**
  * Definition of an MCP tool — an executable action exposed to AI clients.
@@ -60,10 +61,11 @@ final class ToolDefinition
     }
 
     /** @internal Invoked only by SDK adapters after validation and scope checks. */
-    public function executeWithGateway(array $arguments, ClientGateway $gateway): ToolResult
+    public function executeWithGateway(array $arguments, RequestContext $context): ToolResult|InputRequiredResult
     {
         // The SDK handles protocol exceptions and fiber unwinding on this path.
-        return self::normalize(($this->handler)($arguments, $gateway));
+        $result = ($this->handler)($arguments, $context->getClientGateway(), $context);
+        return $result instanceof InputRequiredResult ? $result : self::normalize($result);
     }
 
     private static function normalize(mixed $result): ToolResult
