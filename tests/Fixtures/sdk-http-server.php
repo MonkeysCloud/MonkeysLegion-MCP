@@ -36,6 +36,22 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 $registry = new McpServer(new ServerInfo('ml-http-conformance-fixture', '1.0.0'));
 $registry->addTool('test_simple_text', 'Return fixed text', ['type' => 'object'], static fn (): string => 'fixture', scopes: ['fixture:read']);
 $registry->addTool('test_error_handling', 'Return a typed tool error', ['type' => 'object'], static fn (): ToolResult => ToolResult::error('fixture error'));
+$registry->addTool('json_schema_2020_12_tool', 'Advertise a JSON Schema 2020-12 contract', [
+    '$schema' => 'https://json-schema.org/draft/2020-12/schema',
+    'type' => 'object',
+    '$defs' => ['address' => ['$anchor' => 'addressDef', 'type' => 'object']],
+    'properties' => [
+        'address' => ['$ref' => '#/$defs/address'],
+        'contactMethod' => ['enum' => ['phone', 'email']],
+        'phone' => ['type' => 'string'],
+        'email' => ['type' => 'string'],
+    ],
+    'allOf' => [['anyOf' => [['required' => ['phone']], ['required' => ['email']]]]],
+    'if' => ['properties' => ['contactMethod' => ['const' => 'phone']], 'required' => ['contactMethod']],
+    'then' => ['required' => ['phone']],
+    'else' => ['required' => ['email']],
+    'additionalProperties' => false,
+], static fn (): string => 'ok');
 $registry->addResource('static_text', 'test://static-text', 'This is the content of the static text resource.', 'text/plain');
 $registry->addResourceTemplate(new ResourceTemplate('test://template/{id}/data', 'fixture_data', 'application/json'),
     static fn (array $variables): array => ['id' => $variables['id'], 'templateTest' => true, 'data' => 'Data for ID: ' . $variables['id']]);

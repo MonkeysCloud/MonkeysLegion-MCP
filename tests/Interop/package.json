@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "test": "node --test stdio.test.mjs"
+    "test": "node --test stdio.test.mjs client-schema.test.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.3"
